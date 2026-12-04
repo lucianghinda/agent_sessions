@@ -319,7 +319,7 @@ class CLITest < Minitest::Test
       claude_fixture(home)
       _, out, = run_cli("list", "--json", env: env)
       row = JSON.parse(out).first
-      expected_keys = %w[agent id uid path started_at updated_at bytes format fidelity]
+      expected_keys = %w[agent id uid path started_at updated_at bytes format fidelity name]
       assert_equal expected_keys.sort, row.keys.sort
     end
   end
@@ -387,7 +387,7 @@ class CLITest < Minitest::Test
 
     with_home do |_home, env|
       _, out, = run_cli("list", "--agent", "sizeless", env: env)
-      assert_match(/sizeless\s+s1\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s+\?\z/, out.chomp)
+      assert_match(/sizeless\s+s1\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s+\?\s+—\z/, out.chomp)
 
       _, json_out, = run_cli("list", "--agent", "sizeless", "--json", env: env)
       row = JSON.parse(json_out).first
@@ -549,6 +549,181 @@ class CLITest < Minitest::Test
       assert_equal 0, status
       assert_equal "", out
     end
+  end
+
+  def test_list_text_appends_a_sanitized_name_after_size
+    sessions = [
+      named_session("nil", nil),
+      named_session("control", "line\n\t\e[31mred\e[0m \e]8;;https://example.test\e\\Label\e]8;;\e\\"),
+      named_session("invalid", "bad\xFFname".b),
+      named_session("long", "x" * 31)
+    ]
+    register_named_adapter(sessions)
+
+    with_home do |_home, env|
+      status, out, = run_cli("list", "--agent", "named", env: env)
+      assert_equal 0, status
+      lines = out.lines.map(&:chomp)
+      assert_equal 4, lines.size
+      assert_includes lines.find { |line| line.include?("nil") }, "—"
+      assert_includes lines.find { |line| line.include?("control") }, "line red Label"
+      assert_includes lines.find { |line| line.include?("invalid") }, "bad?name"
+      assert_includes lines.find { |line| line.include?("long") }, "#{"x" * 29}…"
+      refute_includes out, "\e"
+      refute_includes out, "\n\t"
+    end
+  ensure
+    Agent::Sessions.registry.delete(:named)
+  end
+
+  def test_list_text_limits_names_by_unicode_graphemes
+    name = "e\u0301" * 31
+    register_named_adapter([named_session("combining", name)])
+
+    with_home do |_home, env|
+      _, out, = run_cli("list", "--agent", "named", env: env)
+      displayed = out.lines.first.chomp.split("  ").last
+      assert_equal "e\u0301" * 29 + "…", displayed
+      assert_equal 30, displayed.scan(/\X/).length
+    end
+  ensure
+    Agent::Sessions.registry.delete(:named)
+  end
+
+  def test_list_text_preserves_29_and_30_graphemes_and_truncates_31
+    names = { "n29" => "a" * 29, "n30" => "b" * 30, "n31" => "c" * 31 }
+    register_named_adapter(names.map { |id, name| named_session(id, name) })
+
+    with_home do |_home, env|
+      _, out, = run_cli("list", "--agent", "named", env: env)
+      names.each do |id, name|
+        displayed = out.lines.find { |line| line.include?(id) }.chomp.split("  ").last
+        expected = name.length == 31 ? (name[0, 29] + "…") : name
+        assert_equal expected, displayed
+      end
+    end
+  ensure
+    Agent::Sessions.registry.delete(:named)
+  end
+
+  def test_list_text_limits_zwj_emoji_by_graphemes
+    family = "👩‍👩‍👧‍👦"
+    register_named_adapter([named_session("emoji", family * 31)])
+
+    with_home do |_home, env|
+      _, out, = run_cli("list", "--agent", "named", env: env)
+      displayed = out.lines.first.chomp.split("  ").last
+      assert_equal family * 29 + "…", displayed
+      assert_equal 30, displayed.scan(/\X/).length
+    end
+  ensure
+    Agent::Sessions.registry.delete(:named)
+  end
+
+  def test_list_text_collapses_unicode_line_and_paragraph_separators
+    register_named_adapter([named_session("unicode-space", "a\u2028\u2029\u00a0b")])
+
+    with_home do |_home, env|
+      _, out, = run_cli("list", "--agent", "named", env: env)
+      assert_includes out, "a b"
+      refute_includes out, "\u2028"
+      refute_includes out, "\u2029"
+    end
+  ensure
+    Agent::Sessions.registry.delete(:named)
+  end
+
+  def test_list_text_strips_styled_terminal_escape_commands
+    register_named_adapter([named_session("esc", "before\e7\e8after")])
+
+    with_home do |_home, env|
+      _, out, = run_cli("list", "--agent", "named", env: env)
+      assert_includes out, "beforeafter"
+      refute_includes out, "before7"
+      refute_includes out, "before8"
+    end
+  ensure
+    Agent::Sessions.registry.delete(:named)
+  end
+
+  def test_list_json_keeps_the_full_original_name_and_adds_null_for_missing_name
+    full_name = "A name\nwith\tcontrol " + ("x" * 31)
+    register_named_adapter([
+      named_session("named", full_name),
+      named_session("missing", nil)
+    ])
+
+    with_home do |_home, env|
+      _, out, = run_cli("list", "--agent", "named", "--json", env: env)
+      rows = JSON.parse(out)
+      assert_equal full_name, rows.find { |row| row.fetch("id") == "named" }.fetch("name")
+      assert_nil rows.find { |row| row.fetch("id") == "missing" }.fetch("name")
+      assert_equal %w[agent bytes fidelity format id name path started_at uid updated_at].sort,
+                   rows.first.keys.sort
+    end
+  ensure
+    Agent::Sessions.registry.delete(:named)
+  end
+
+  def test_list_mixes_named_and_unnamed_agents_without_changing_order_or_filters
+    register_named_adapter([named_session("named", "Named title")])
+
+    with_home do |home, env|
+      claude_fixture(home, id: "claude-session")
+      status, out, = run_cli("list", env: env)
+      assert_equal 0, status
+      assert_includes out, "claude-session"
+      assert_includes out, "Named title"
+
+      _, json_out, = run_cli("list", "--json", env: env)
+      rows = JSON.parse(json_out)
+      assert_nil rows.find { |row| row.fetch("id") == "claude-session" }.fetch("name")
+      assert_equal "Named title", rows.find { |row| row.fetch("id") == "named" }.fetch("name")
+    end
+  ensure
+    Agent::Sessions.registry.delete(:named)
+  end
+
+  def test_codex_list_reads_name_from_the_session_index
+    uuid = "33333333-3333-3333-3333-333333333333"
+    full_name = "Codex index title " + ("z" * 31)
+
+    with_home do |home, env|
+      filename = "rollout-2026-07-21T01-02-03-#{uuid}.jsonl"
+      write(JSON.generate({ type: "session_meta", payload: { cwd: "/tmp/app" } }),
+            home, ".codex", "sessions", "2026", "07", "21", filename)
+      write(JSON.generate({ id: uuid, thread_name: full_name }) + "\n",
+            home, ".codex", "session_index.jsonl")
+
+      status, out, = run_cli("list", "--agent", "codex", env: env)
+      assert_equal 0, status
+      assert_includes out, "#{full_name[0, 29]}…"
+
+      _, json_out, = run_cli("list", "--agent", "codex", "--json", env: env)
+      assert_equal full_name, JSON.parse(json_out).first.fetch("name")
+    end
+  end
+
+  def named_session(id, name)
+    Agent::Sessions::Session.new(agent: :named, id: id, name: name, path: "/tmp/#{id}",
+                                 started_at: Time.now, updated_at: Time.now, bytes: 1,
+                                 format: :jsonl, fidelity: :full)
+  end
+
+  def register_named_adapter(sessions)
+    adapter = Class.new(Agent::Sessions::Adapters::Base) do
+      agent :named
+      label "Named"
+      documented true
+      verified_on "2026-07-01"
+      fidelity :full
+      homedir :named_homedir, entry: { paths: "~/.named" }
+      store :sessions, dir: "sessions", glob: "*.jsonl", format: :jsonl
+
+      define_method(:sessions) { sessions.lazy }
+    end
+    Agent::Sessions.register(adapter)
+    adapter
   end
 
   def test_du_groups_by_agent_with_totals

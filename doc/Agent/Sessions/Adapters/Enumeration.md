@@ -47,6 +47,9 @@ may rely on — a direct caller must pass an absolute, expanded path itself, or
 the encoding is nonsense ("app", "~/app", and a trailing slash all encode
 differently from the canonical form real project directories were named from).
 
+### `name_for(_path)` <a id="method-i-name_for"></a> <a id="name_for-instance_method"></a>
+nil means this adapter has no session title metadata.
+
 ### `project_dir_name(path)` <a id="method-i-project_dir_name"></a> <a id="project_dir_name-instance_method"></a>
 The directory whose name the encoding must match, when sessions_for_project
 falls back to it. Overridable: not every store puts the encoded project

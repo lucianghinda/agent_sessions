@@ -115,6 +115,55 @@ module Agent
                   record["payload"]["cwd"].is_a?(String)
               end&.dig("payload", "cwd")
             end
+
+            # Full name from the optional session index. The last usable entry in
+            # file order wins, with one lazy index snapshot per adapter instance.
+            def name_for(path)
+              names = session_names
+              id = session_id_from(path)
+              names[id]
+            end
+
+            private
+
+            def session_names
+              return @session_names if defined?(@session_names)
+
+              @session_names = read_session_names
+            end
+
+            def read_session_names
+              names = {}
+              discarding = false
+              File.foreach(layer(:index).path, "\n", MAX_LINE_BYTES) do |chunk|
+                if discarding
+                  discarding = false if chunk.end_with?("\n")
+                  next
+                end
+
+                if !chunk.end_with?("\n") && chunk.bytesize >= MAX_LINE_BYTES
+                  discarding = true
+                  next
+                end
+
+                begin
+                  row = JSON.parse(chunk)
+                rescue JSON::ParserError, EncodingError
+                  next
+                end
+                next unless row.is_a?(Hash)
+
+                id = row["id"]
+                thread_name = row["thread_name"]
+                next unless id.is_a?(String) && !id.strip.empty?
+                next unless thread_name.is_a?(String) && !thread_name.strip.empty?
+
+                names[id] = thread_name
+              end
+              names
+            rescue SystemCallError
+              {}
+            end
           end
         end
   end

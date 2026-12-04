@@ -85,6 +85,9 @@ differently from the canonical form real project directories were named from).
 ### `locate()` <a id="method-i-locate"></a> <a id="locate-instance_method"></a>
 Not documented.
 
+### `name_for(_path)` <a id="method-i-name_for"></a> <a id="name_for-instance_method"></a>
+nil means this adapter has no session title metadata.
+
 ### `project_dir_name(path)` <a id="method-i-project_dir_name"></a> <a id="project_dir_name-instance_method"></a>
 The directory whose name the encoding must match, when sessions_for_project
 falls back to it. Overridable: not every store puts the encoded project

@@ -1,3 +1,8 @@
+## Unreleased
+
+- Show optional Codex session names in `list`, truncated to 30 Unicode grapheme clusters with an ellipsis. The Ruby API's `Session#name` and JSON output retain the full name; unavailable names remain nil/null.
+- Resolve names lazily from Codex's session index once per adapter instance, using the last usable entry for each session ID. Missing or malformed name metadata does not prevent listing sessions.
+
 ## 0.4.1 (2026-09-10)
 
 - Recognize Codex `token_usage_record` accounting metadata without adding conversation messages, round trips, or unknown-record warnings, including with `include_events: true`.

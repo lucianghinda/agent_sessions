@@ -40,7 +40,15 @@ agent-sessions list --since 30d
 agent-sessions du --by project
 ```
 
-Add `--json` to `where`, `doctor`, `audit`, `list`, or `du` for machine-readable output. `du --by project` is the one command in the gem that is not stat-only: resolving a project name pays one bounded read per session for the file-based agents (opencode answers from its own SQL query instead, so it pays nothing extra).
+Add `--json` to `where`, `doctor`, `audit`, `list`, or `du` for machine-readable output. `list` reads Codex's optional session-name index once per adapter instance. Resolving project paths for `--project` or `du --by project` pays a bounded read per session for file-based agents; SQLite-backed adapters use their stored metadata.
+
+`list` shows agent, ID, update time, size, and session name. Names longer than 30 characters are displayed as the first 29 plus `…`; missing names appear as `—`. For example:
+
+```text
+codex  12345678-1234-1234-1234-123456789abc  2026-09-10 12:00  4.0 KB  Fix parser error
+```
+
+Names currently come from Codex's `session_index.jsonl`; other agents and unindexed sessions have no name. `list --json` includes the full `name` or `null`. Display truncation respects Unicode grapheme boundaries, though wide characters can occupy more than one terminal column.
 
 ## Supported agents
 
@@ -105,6 +113,8 @@ Agent::Sessions.sessions(:claude).first(5)      # lazy; stats files, never parse
 Agent::Sessions.for_project(Dir.pwd)            # every agent's sessions for one project
 Agent::Sessions.projects(:codex)                # distinct recorded project paths (reads headers)
 ```
+
+`Session#name` returns the full recorded name or `nil`. Names resolve lazily and share an index snapshot within each Codex adapter instance. A fresh enumeration through `Agent::Sessions.sessions(:codex)` uses a new adapter and sees subsequent index updates. For repeated entries, the last valid nonblank name in file order wins; malformed entries do not erase earlier names. Missing or unreadable name indexes do not prevent session listing.
 
 Among the SQLite-backed agents, readers exist for opencode and Copilot CLI; Cursor IDE remains metadata-only.
 

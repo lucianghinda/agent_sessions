@@ -31,6 +31,7 @@ Agent::Sessions::Adapters::Enumeration,Module,Agent/Sessions/Adapters/Enumeratio
 Agent::Sessions::Adapters::Enumeration.MAX_LINE_BYTES,Constant,Agent/Sessions/Adapters/Enumeration.md#constant-MAX_LINE_BYTES
 Agent::Sessions::Adapters::Enumeration.bytes_for,Method,Agent/Sessions/Adapters/Enumeration.md#method-i-bytes_for
 Agent::Sessions::Adapters::Enumeration.encode_project,Method,Agent/Sessions/Adapters/Enumeration.md#method-i-encode_project
+Agent::Sessions::Adapters::Enumeration.name_for,Method,Agent/Sessions/Adapters/Enumeration.md#method-i-name_for
 Agent::Sessions::Adapters::Enumeration.project_dir_name,Method,Agent/Sessions/Adapters/Enumeration.md#method-i-project_dir_name
 Agent::Sessions::Adapters::Enumeration.project_path_for,Method,Agent/Sessions/Adapters/Enumeration.md#method-i-project_path_for
 Agent::Sessions::Adapters::Enumeration.project_paths,Method,Agent/Sessions/Adapters/Enumeration.md#method-i-project_paths
@@ -43,6 +44,7 @@ Agent::Sessions::CLI,Class,Agent/Sessions/CLI.md
 Agent::Sessions::CLI.STATUS_MARKS,Constant,Agent/Sessions/CLI.md#constant-STATUS_MARKS
 Agent::Sessions::CLI.SINCE_UNITS,Constant,Agent/Sessions/CLI.md#constant-SINCE_UNITS
 Agent::Sessions::CLI.ID_COLUMN_MAX,Constant,Agent/Sessions/CLI.md#constant-ID_COLUMN_MAX
+Agent::Sessions::CLI.DISPLAY_NAME_MAX,Constant,Agent/Sessions/CLI.md#constant-DISPLAY_NAME_MAX
 Agent::Sessions::CLI.GROUP_COLUMN_MAX,Constant,Agent/Sessions/CLI.md#constant-GROUP_COLUMN_MAX
 Agent::Sessions::CLI.initialize,Method,Agent/Sessions/CLI.md#method-i-initialize
 Agent::Sessions::CLI.run,Method,Agent/Sessions/CLI.md#method-i-run
@@ -110,6 +112,7 @@ Agent::Sessions::Session,Class,Agent/Sessions/Session.md
 Agent::Sessions::Session.UNRESOLVED,Constant,Agent/Sessions/Session.md#constant-UNRESOLVED
 Agent::Sessions::Session.initialize,Method,Agent/Sessions/Session.md#method-i-initialize
 Agent::Sessions::Session.inspect,Method,Agent/Sessions/Session.md#method-i-inspect
+Agent::Sessions::Session.name,Method,Agent/Sessions/Session.md#method-i-name
 Agent::Sessions::Session.project_path,Method,Agent/Sessions/Session.md#method-i-project_path
 Agent::Sessions::Session.to_h,Method,Agent/Sessions/Session.md#method-i-to_h
 Agent::Sessions::Session.uid,Method,Agent/Sessions/Session.md#method-i-uid
@@ -203,6 +206,7 @@ Agent::Sessions::Adapters::Base.bytes_for,Method,Agent/Sessions/Adapters/Base.md
 Agent::Sessions::Adapters::Base.encode_project,Method,Agent/Sessions/Adapters/Base.md#method-i-encode_project
 Agent::Sessions::Adapters::Base.initialize,Method,Agent/Sessions/Adapters/Base.md#method-i-initialize
 Agent::Sessions::Adapters::Base.locate,Method,Agent/Sessions/Adapters/Base.md#method-i-locate
+Agent::Sessions::Adapters::Base.name_for,Method,Agent/Sessions/Adapters/Base.md#method-i-name_for
 Agent::Sessions::Adapters::Base.project_dir_name,Method,Agent/Sessions/Adapters/Base.md#method-i-project_dir_name
 Agent::Sessions::Adapters::Base.project_path_for,Method,Agent/Sessions/Adapters/Base.md#method-i-project_path_for
 Agent::Sessions::Adapters::Base.project_paths,Method,Agent/Sessions/Adapters/Base.md#method-i-project_paths
@@ -252,6 +256,7 @@ Agent::Sessions::Readers::Codex.usage,Method,Agent/Sessions/Readers/Codex.md#met
 Agent::Sessions::UnknownAgent,Class,Agent/Sessions/UnknownAgent.md
 Agent::Sessions::Adapters::Codex,Class,Agent/Sessions/Adapters/Codex.md
 Agent::Sessions::Adapters::Codex.FILENAME,Constant,Agent/Sessions/Adapters/Codex.md#constant-FILENAME
+Agent::Sessions::Adapters::Codex.name_for,Method,Agent/Sessions/Adapters/Codex.md#method-i-name_for
 Agent::Sessions::Adapters::Codex.project_path_for,Method,Agent/Sessions/Adapters/Codex.md#method-i-project_path_for
 Agent::Sessions::Adapters::Codex.session_id_from,Method,Agent/Sessions/Adapters/Codex.md#method-i-session_id_from
 Agent::Sessions::Adapters::Codex.sessions,Method,Agent/Sessions/Adapters/Codex.md#method-i-sessions

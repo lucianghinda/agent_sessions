@@ -8,9 +8,9 @@
 One recorded conversation. Everything here comes from a stat or the store's
 own metadata — except project_path, which may need to read inside the session
 file (design doc section 7: the on-disk directory encodings are lossy, so the
-recorded cwd inside the file is the only reliable source). It is computed on
-first access and memoized, which is why this is a plain class rather than a
-frozen Data: an instance is immutable except for that one memo.
+recorded cwd inside the file is the only reliable source). Both project_path
+and name resolve on first access and are memoized, which is why this is a
+plain class rather than a frozen Data.
 
 Equality is identity, not value — unlike every sibling value object here,
 which gets value equality for free from Data. A value comparison would have to
@@ -50,12 +50,17 @@ Returns the value of attribute started_at.
 Returns the value of attribute updated_at.
 
 ## Public Instance Methods
-### `initialize(agent:, id:, path:, started_at:, updated_at:, bytes:, format:, fidelity:, project_path: UNRESOLVED, &project_path_resolver)` <a id="method-i-initialize"></a> <a id="initialize-instance_method"></a>
+### `initialize(agent:, id:, path:, started_at:, updated_at:, bytes:, format:, fidelity:, project_path: UNRESOLVED, name: UNRESOLVED, name_resolver: nil, &project_path_resolver)` <a id="method-i-initialize"></a> <a id="initialize-instance_method"></a>
 - **@return** [Session] a new instance of Session
 
 ### `inspect()` <a id="method-i-inspect"></a> <a id="inspect-instance_method"></a>
-Never calls project_path: inspecting a session in a debugger must not trigger
-the read that enumeration deliberately deferred.
+Never resolves project_path or name: inspecting a session must not trigger the
+read that enumeration deliberately deferred.
+
+### `name()` <a id="method-i-name"></a> <a id="name-instance_method"></a>
+Full recorded session name, or nil when unavailable. The optional resolver is
+independent of project_path and is called only once after a successful
+resolution, including nil. Errors can be retried.
 
 ### `project_path()` <a id="method-i-project_path"></a> <a id="project_path-instance_method"></a>
 A resolver that raises is deliberately not memoized: a failed read is not an
@@ -66,8 +71,9 @@ than once, but every run yields the same value and the assignment is atomic on
 MRI, so there is no torn read to guard against. Do not add a mutex.
 
 ### `to_h()` <a id="method-i-to_h"></a> <a id="to_h-instance_method"></a>
-The honest full dump — includes project_path, so it forces that read. Callers
-listing thousands of sessions should build their own slimmer rows.
+The honest full dump — includes project_path and name, so it forces those
+reads. Callers listing thousands of sessions should build their own slimmer
+rows.
 
 ### `uid()` <a id="method-i-uid"></a> <a id="uid-instance_method"></a>
 Collision-free across a mixed-agent collection, where bare ids may repeat.

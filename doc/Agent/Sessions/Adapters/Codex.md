@@ -21,6 +21,10 @@ least visibly non-canonical.
 Not documented.
 
 ## Public Instance Methods
+### `name_for(path)` <a id="method-i-name_for"></a> <a id="name_for-instance_method"></a>
+Full name from the optional session index. The last usable entry in file order
+wins, with one lazy index snapshot per adapter instance.
+
 ### `project_path_for(path)` <a id="method-i-project_path_for"></a> <a id="project_path_for-instance_method"></a>
 Line 1 is session_meta; the cwd lives in its payload (design doc section 6 and
 8.2, verified 2026-08-05 — 360/360 real files carry a usable

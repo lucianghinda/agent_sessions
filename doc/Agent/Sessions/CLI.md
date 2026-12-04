@@ -6,6 +6,9 @@
 | **Defined in** | lib/agent/sessions/cli.rb |
 
 ## Constants
+### `DISPLAY_NAME_MAX` <a id="constant-DISPLAY_NAME_MAX"></a> <a id="DISPLAY_NAME_MAX-constant"></a>
+Not documented.
+
 ### `GROUP_COLUMN_MAX` <a id="constant-GROUP_COLUMN_MAX"></a> <a id="GROUP_COLUMN_MAX-constant"></a>
 Group names in `du --by project` are the same shape of problem one cap wider:
 a real project path on this machine ran 169 characters, wrapping every row

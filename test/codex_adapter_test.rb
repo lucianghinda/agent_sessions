@@ -195,6 +195,143 @@ class CodexAdapterTest < Minitest::Test
     end
   end
 
+  def test_name_is_read_lazily_from_the_index_for_live_and_archived_sessions
+    with_home do |home, env|
+      build_fixture(home)
+      uuid = "00000000-0000-4000-8000-00000000dead"
+      write_archived(home, uuid)
+      write(JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "Live title" }) + "\n" \
+            + JSON.generate({ "id" => uuid, "thread_name" => "Archived title" }) + "\n",
+            home, ".codex", "session_index.jsonl")
+
+      sessions = Agent::Sessions::Adapters::Codex.new(env: env).sessions.force
+      assert_equal "Live title", sessions.find { |session| session.id == FIXTURE_UUID }.name
+      assert_equal "Archived title", sessions.find { |session| session.id == uuid }.name
+    end
+  end
+
+  def test_index_is_not_read_until_name_is_requested
+    with_home do |home, env|
+      build_fixture(home)
+      session = Agent::Sessions::Adapters::Codex.new(env: env).sessions.first
+      assert_equal FIXTURE_UUID, session.id
+      assert_equal :jsonl, session.format
+      refute_nil session.bytes
+      refute_nil session.started_at
+      refute_match(/Late title/, session.inspect)
+      assert_equal "/Users/you/app", session.project_path
+      write(JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "Late title" }) + "\n",
+            home, ".codex", "session_index.jsonl")
+
+      assert_equal "Late title", session.name
+    end
+  end
+
+  def test_name_index_follows_custom_codex_home
+    with_home do |home, env|
+      custom = File.join(home, "custom-codex")
+      env = env.merge("CODEX_HOME" => custom)
+      write("{}", custom, "sessions", "2026", "07", "21",
+            "rollout-2026-07-21T09-12-03-#{FIXTURE_UUID}.jsonl")
+      write(JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "Custom title" }) + "\n",
+            custom, "session_index.jsonl")
+
+      assert_equal "Custom title", Agent::Sessions::Adapters::Codex.new(env: env).sessions.first.name
+    end
+  end
+
+  def test_missing_unreadable_and_malformed_index_rows_are_ignored
+    with_home do |home, env|
+      build_fixture(home)
+      index = File.join(home, ".codex", "session_index.jsonl")
+      rows = ["null", "[]", JSON.generate({ "id" => FIXTURE_UUID }),
+              JSON.generate({ "thread_name" => "No id" }),
+              JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => 1 })]
+      write(rows.join("\n") + "\n", index)
+      assert_nil Agent::Sessions::Adapters::Codex.new(env: env).sessions.first.name
+
+      FileUtils.rm_f(index)
+      FileUtils.mkdir(index)
+      assert_nil Agent::Sessions::Adapters::Codex.new(env: env).sessions.first.name
+    end
+  end
+
+  def test_missing_index_is_an_empty_name_snapshot
+    with_home do |home, env|
+      build_fixture(home)
+
+      assert_nil Agent::Sessions::Adapters::Codex.new(env: env).sessions.first.name
+    end
+  end
+
+  def test_index_uses_last_usable_name_and_ignores_malformed_rows
+    with_home do |home, env|
+      build_fixture(home)
+      rows = [
+        "not json",
+        JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "First" }),
+        JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "   " }),
+        JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "Last" }),
+        JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => 42 }),
+        JSON.generate({ "id" => "", "thread_name" => "Wrong" }),
+        JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "" })
+      ]
+      write(rows.join("\n") + "\n", home, ".codex", "session_index.jsonl")
+
+      session = Agent::Sessions::Adapters::Codex.new(env: env).sessions.first
+      assert_equal "Last", session.name
+    end
+  end
+
+  def test_oversized_index_line_discards_suffix_that_looks_like_a_valid_row
+    with_home do |home, env|
+      build_fixture(home)
+      oversized = "x" * Agent::Sessions::Adapters::Enumeration::MAX_LINE_BYTES
+      suffix = JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "Suffix trap" })
+      write(oversized + suffix + "\n", home, ".codex", "session_index.jsonl")
+
+      session = Agent::Sessions::Adapters::Codex.new(env: env).sessions.first
+      assert_nil session.name
+    end
+  end
+
+  def test_oversized_index_line_recovers_after_multiple_chunks
+    with_home do |home, env|
+      build_fixture(home)
+      oversized = "x" * (Agent::Sessions::Adapters::Enumeration::MAX_LINE_BYTES * 2)
+      suffix = JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "Suffix trap" })
+      valid = JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "After" })
+      write(oversized + suffix + "\n" + valid + "\n", home, ".codex", "session_index.jsonl")
+
+      assert_equal "After", Agent::Sessions::Adapters::Codex.new(env: env).sessions.first.name
+    end
+  end
+
+  def test_complete_eof_row_is_used_but_incomplete_trailing_row_is_ignored
+    with_home do |home, env|
+      build_fixture(home)
+      valid = JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "At EOF" })
+      write(valid, home, ".codex", "session_index.jsonl")
+      assert_equal "At EOF", Agent::Sessions::Adapters::Codex.new(env: env).sessions.first.name
+
+      write(valid + "\n{" , home, ".codex", "session_index.jsonl")
+      assert_equal "At EOF", Agent::Sessions::Adapters::Codex.new(env: env).sessions.first.name
+    end
+  end
+
+  def test_index_is_loaded_once_per_adapter_and_refreshes_for_a_new_instance
+    with_home do |home, env|
+      build_fixture(home)
+      index = File.join(home, ".codex", "session_index.jsonl")
+      write(JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "Before" }) + "\n", index)
+      adapter = Agent::Sessions::Adapters::Codex.new(env: env)
+      assert_equal "Before", adapter.sessions.first.name
+      write(JSON.generate({ "id" => FIXTURE_UUID, "thread_name" => "After" }) + "\n", index)
+      assert_equal "Before", adapter.sessions.first.name
+      assert_equal "After", Agent::Sessions::Adapters::Codex.new(env: env).sessions.first.name
+    end
+  end
+
   # The archived files are named exactly like the live ones, so every filename
   # hook applies to them unchanged. Asserting the parsed id rather than the
   # basename is what proves that, since a fallback would return the whole name.

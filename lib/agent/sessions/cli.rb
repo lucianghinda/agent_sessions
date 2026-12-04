@@ -361,13 +361,15 @@ module Agent
           @now - (match[1].to_i * SINCE_UNITS.fetch(match[2]))
         end
 
-        # No project_path column: emitting it would force a content read per row,
-        # turning a stat-only listing into a full sweep. du --by project opts in.
+        # No project_path or transcript content: emitting project_path would force
+        # a content read per row, while name is a lightweight optional metadata
+        # lookup (Codex's session index). du --by project opts into project reads.
         def session_row(session)
           {
             agent: session.agent, id: session.id, uid: session.uid, path: session.path,
             started_at: session.started_at, updated_at: session.updated_at,
-            bytes: session.bytes, format: session.format, fidelity: session.fidelity
+            bytes: session.bytes, format: session.format, fidelity: session.fidelity,
+            name: session.name
           }
         end
 
@@ -378,6 +380,7 @@ module Agent
         # wraps on an 80-column terminal. Elide the middle and keep both ends,
         # since the ends are what a human matches against a directory name.
         ID_COLUMN_MAX = 38
+        DISPLAY_NAME_MAX = 30
 
         # Group names in `du --by project` are the same shape of problem one cap
         # wider: a real project path on this machine ran 169 characters, wrapping
@@ -401,14 +404,28 @@ module Agent
           id_width = rows.map { |session| elide(session.id).length }.max
           size_cells = rows.map { |session| bytes_cell(session.bytes) }
           size_width = size_cells.map(&:length).max
+          name_cells = rows.map { |session| display_name(session.name) }
           rows.each_with_index do |session, index|
             @stdout.puts [
               session.agent.to_s.ljust(agent_width),
               elide(session.id).ljust(id_width),
               session.updated_at.strftime("%Y-%m-%d %H:%M"),
-              size_cells[index].rjust(size_width)
+              size_cells[index].rjust(size_width),
+              name_cells[index]
             ].join("  ")
           end
+        end
+
+        def display_name(name)
+          return "—" if name.nil?
+
+          clean = name.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "?")
+            .gsub(/\e(?:\[[0-?]*[ -\/]*[@-~]|\][^\a]*?(?:\a|\e\\)|[()][0-2A-Z]|[ -\/]*[0-~])/, "")
+            .gsub(/[[:cntrl:]]/, " ")
+            .gsub(/\p{Space}+/, " ")
+            .strip
+          graphemes = clean.scan(/\X/)
+          graphemes.length > DISPLAY_NAME_MAX ? graphemes.first(DISPLAY_NAME_MAX - 1).join + "…" : clean
         end
 
         # opencode sessions are rows in a shared database, not standalone files, so

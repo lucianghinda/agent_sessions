@@ -56,6 +56,40 @@ class SessionTest < Minitest::Test
     assert_equal 1, calls
   end
 
+  def test_name_is_lazy_and_memoizes_nil
+    calls = 0
+    session = build(name_resolver: -> { calls += 1; nil })
+
+    assert_equal 0, calls
+    2.times { assert_nil session.name }
+    assert_equal 1, calls
+  end
+
+  def test_explicit_name_nil_takes_precedence_over_resolver
+    calls = 0
+    session = build(name: nil, name_resolver: -> { calls += 1; "late" })
+
+    assert_nil session.name
+    assert_equal 0, calls
+  end
+
+  def test_name_is_memoized_when_resolved
+    calls = 0
+    session = build(name_resolver: -> { calls += 1; "A title" })
+
+    2.times { assert_equal "A title", session.name }
+    assert_equal 1, calls
+  end
+
+  def test_a_raising_name_resolver_is_retried_not_memoized
+    calls = 0
+    session = build(name_resolver: -> { calls += 1; raise IOError, "EACCES" if calls == 1; "late" })
+
+    assert_raises(IOError) { session.name }
+    assert_equal "late", session.name
+    assert_equal 2, calls
+  end
+
   # Pins the promise the class comment makes. Releasing the resolver after a
   # successful call is what makes this breakable: releasing it before the call,
   # or in an ensure, would freeze the failure in place and both mutations
@@ -85,12 +119,13 @@ class SessionTest < Minitest::Test
   end
 
   def test_to_h_includes_everything_and_forces_project_path
-    session = build { "/Users/you/app" }
+    session = build(name: "A title") { "/Users/you/app" }
     hash = session.to_h
     assert_equal "/Users/you/app", hash.fetch(:project_path)
+    assert_equal "A title", hash.fetch(:name)
     assert_equal "claude:018f2a7c", hash.fetch(:uid)
     assert_equal 412_003, hash.fetch(:bytes)
-    assert_equal %i[agent id uid path project_path started_at updated_at bytes format fidelity],
+    assert_equal %i[agent id uid path name project_path started_at updated_at bytes format fidelity],
                  hash.keys
   end
 
@@ -99,6 +134,20 @@ class SessionTest < Minitest::Test
     session = build { calls += 1; "/Users/you/app" }
     assert_match(/project_path: \(unresolved\)/, session.inspect)
     assert_equal 0, calls
+  end
+
+  def test_inspect_does_not_resolve_name
+    calls = 0
+    session = build(name_resolver: -> { calls += 1; "A title" })
+
+    refute_match(/A title/, session.inspect)
+    assert_equal 0, calls
+  end
+
+  def test_inspect_shows_resolved_name_without_resolving
+    session = build(name: "A title")
+
+    assert_match(/name: "A title"/, session.inspect)
   end
 
   def test_inspect_shows_resolved_project_path

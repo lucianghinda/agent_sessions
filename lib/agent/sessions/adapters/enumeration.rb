@@ -138,6 +138,9 @@ module Agent
             # with a bounded read of their own metadata; Base cannot guess.
             def project_path_for(_path) = nil
 
+            # nil means this adapter has no session title metadata.
+            def name_for(_path) = nil
+
             # Both time hooks take the stat the enumerator already holds, so a session
             # still costs one syscall. path is passed for adapters that answer from a
             # sibling metadata file instead.
@@ -202,7 +205,8 @@ module Agent
                 updated_at: updated_at_for(path, stat),
                 bytes: bytes_for(path, stat),
                 format: primary_layer.format,
-                fidelity: self.class.fidelity_value
+                fidelity: self.class.fidelity_value,
+                name_resolver: -> { name_for(path) }
               ) { project_path_for(path) }
             end
 

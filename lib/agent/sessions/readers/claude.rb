@@ -54,6 +54,8 @@ module Agent
 
             def round_trips_recorded? = true
 
+            def self.options = super + %i[resolve_spills]
+
             def initialize(session, resolve_spills: true, **rest)
               super(session, **rest)
               @resolve_spills = resolve_spills
@@ -156,7 +158,7 @@ module Agent
                          text: stringify(item["input"]))
               when :tool_result
                 Part.new(type: :tool_result, call_id: item["tool_use_id"],
-                         text: spilled(flatten_result(item["content"])))
+                         text: spilled(flatten_result(item["content"])), error: error_flag(item))
               else
                 warn_about("line #{line_number}: unrecognized content part #{item["type"].inspect}")
                 Part.new(type: :unknown, text: item["text"])
@@ -169,6 +171,15 @@ module Agent
               return content if content.is_a?(String)
 
               Array(content).filter_map { |item| item["text"] if item.is_a?(Hash) && item["type"] == "text" }.join
+            end
+
+            # is_error is a boolean on most real tool_results and absent on the
+            # rest: 126 true, 1,828 false, 1,089 absent across the 40 most recent
+            # transcripts on this machine (2026-12-04). Absent stays nil, because
+            # "not recorded" is not "succeeded".
+            def error_flag(item)
+              flag = item["is_error"]
+              [true, false].include?(flag) ? flag : nil
             end
 
             def event_message(record, type)

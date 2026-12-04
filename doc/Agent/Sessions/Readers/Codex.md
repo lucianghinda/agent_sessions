@@ -30,7 +30,9 @@ encrypted_content maps to :unknown deliberately, not for want of a better
 bucket: 80 real content items are encrypted by the model and this gem will
 never read them. Recognized-and-unreadable is a different thing from
 unrecognized, and only the second deserves a warning — a warning that fires on
-a permanent, understood condition is noise on every read.
+a permanent, understood condition is noise on every read. input_audio is the
+same judgement: a tool output item type in the Codex source (rust-v0.172.0)
+with no part type here to hold it.
 
 ### `NON_MESSAGE_ITEMS` <a id="constant-NON_MESSAGE_ITEMS"></a> <a id="NON_MESSAGE_ITEMS-constant"></a>
 Internal state that happens to travel as a response_item. Skipped in silence
@@ -59,6 +61,22 @@ image_generation_call 1.
 Not documented.
 
 ## Public Instance Methods
+### `each_message(&block)` <a id="method-i-each_message"></a> <a id="each_message-instance_method"></a>
+Streams as Base does, with one addition: the tool outcomes Codex records in
+item_completed events are collected during this pass, so a later tool output
+can carry its error flag. The map is saved and restored rather than shared, so
+a pass nested inside another (a caller reading the same session twice at once)
+cannot clear it.
+
+### `interruptions()` <a id="method-i-interruptions"></a> <a id="interruptions-instance_method"></a>
+Each turn that ended early, as an Interruption. Codex writes an event_msg of
+type turn_aborted for it (4 on this machine, all with reason "interrupted",
+2026-12-04). Not every one is a user stop: reason may also be replaced,
+review_ended or budget_limited, so a caller counting user interruptions
+filters on "interrupted". Its own pass, like compactions: these are events, so
+`each_message` hides them unless include_events is set, and a caller asking
+only for them should not need to turn on all events.
+
 ### `usage()` <a id="method-i-usage"></a> <a id="usage-instance_method"></a>
 Session totals. Codex writes no usage on its messages; it writes token_count
 events with info.total_token_usage, or token_usage_record records with

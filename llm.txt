@@ -2,11 +2,15 @@
 
 |  |  |
 | --- | --- |
-| **Defined in** | lib/agent/sessions.rb, lib/agent/sessions/cli.rb, lib/agent/sessions/node.rb, lib/agent/sessions/part.rb, lib/agent/sessions/audit.rb, lib/agent/sessions/check.rb, lib/agent/sessions/error.rb, lib/agent/sessions/store.rb, lib/agent/sessions/usage.rb, lib/agent/sessions/sqlite.rb, lib/agent/sessions/message.rb, lib/agent/sessions/session.rb, lib/agent/sessions/version.rb, lib/agent/sessions/location.rb, lib/agent/sessions/compaction.rb, lib/agent/sessions/readers/pi.rb, lib/agent/sessions/round_trip.rb, lib/agent/sessions/adapters/pi.rb, lib/agent/sessions/readers/amp.rb, lib/agent/sessions/adapters/amp.rb, lib/agent/sessions/env_override.rb, lib/agent/sessions/readers/base.rb, lib/agent/sessions/readers/grok.rb, lib/agent/sessions/readers/qwen.rb, lib/agent/sessions/adapters/base.rb, lib/agent/sessions/adapters/grok.rb, lib/agent/sessions/adapters/qwen.rb, lib/agent/sessions/readers/codex.rb, lib/agent/sessions/unknown_agent.rb, lib/agent/sessions/adapters/codex.rb, lib/agent/sessions/home_expansion.rb, lib/agent/sessions/readers/claude.rb, lib/agent/sessions/readers/gemini.rb, lib/agent/sessions/adapters/claude.rb, lib/agent/sessions/adapters/cursor.rb, lib/agent/sessions/adapters/gemini.rb, lib/agent/sessions/readers/copilot.rb, lib/agent/sessions/adapters/copilot.rb, lib/agent/sessions/readers/opencode.rb, lib/agent/sessions/unreadable_store.rb, lib/agent/sessions/adapters/opencode.rb, lib/agent/sessions/missing_dependency.rb, lib/agent/sessions/unsupported_format.rb, lib/agent/sessions/adapters/cursor_ide.rb, lib/agent/sessions/adapters/enumeration.rb |
+| **Defined in** | lib/agent/sessions.rb, lib/agent/sessions/cli.rb, lib/agent/sessions/node.rb, lib/agent/sessions/part.rb, lib/agent/sessions/audit.rb, lib/agent/sessions/check.rb, lib/agent/sessions/error.rb, lib/agent/sessions/store.rb, lib/agent/sessions/usage.rb, lib/agent/sessions/sqlite.rb, lib/agent/sessions/message.rb, lib/agent/sessions/session.rb, lib/agent/sessions/version.rb, lib/agent/sessions/location.rb, lib/agent/sessions/compaction.rb, lib/agent/sessions/readers/pi.rb, lib/agent/sessions/round_trip.rb, lib/agent/sessions/adapters/pi.rb, lib/agent/sessions/readers/amp.rb, lib/agent/sessions/adapters/amp.rb, lib/agent/sessions/env_override.rb, lib/agent/sessions/interruption.rb, lib/agent/sessions/readers/base.rb, lib/agent/sessions/readers/grok.rb, lib/agent/sessions/readers/qwen.rb, lib/agent/sessions/adapters/base.rb, lib/agent/sessions/adapters/grok.rb, lib/agent/sessions/adapters/qwen.rb, lib/agent/sessions/readers/codex.rb, lib/agent/sessions/unknown_agent.rb, lib/agent/sessions/adapters/codex.rb, lib/agent/sessions/home_expansion.rb, lib/agent/sessions/readers/claude.rb, lib/agent/sessions/readers/gemini.rb, lib/agent/sessions/adapters/claude.rb, lib/agent/sessions/adapters/cursor.rb, lib/agent/sessions/adapters/gemini.rb, lib/agent/sessions/readers/copilot.rb, lib/agent/sessions/adapters/copilot.rb, lib/agent/sessions/readers/opencode.rb, lib/agent/sessions/unreadable_store.rb, lib/agent/sessions/adapters/opencode.rb, lib/agent/sessions/ambiguous_session.rb, lib/agent/sessions/missing_dependency.rb, lib/agent/sessions/unsupported_format.rb, lib/agent/sessions/adapters/cursor_ide.rb, lib/agent/sessions/adapters/enumeration.rb |
 
 ## Constants
 ### `LOADER` <a id="constant-LOADER"></a> <a id="LOADER-constant"></a>
 Not documented.
+
+### `MIN_PREFIX` <a id="constant-MIN_PREFIX"></a> <a id="MIN_PREFIX-constant"></a>
+Shortest id prefix Agent::Sessions.find accepts. 8 hex characters is the first
+group of a UUID, the length people copy from a listing.
 
 ### `STALE_AFTER_DAYS` <a id="constant-STALE_AFTER_DAYS"></a> <a id="STALE_AFTER_DAYS-constant"></a>
 Not documented.
@@ -31,6 +35,20 @@ Not documented.
 
 ### `doctor(agent = nil, env: ENV, today: Date.today)` <a id="method-c-doctor"></a> <a id="doctor-class_method"></a>
 Not documented.
+
+### `find(agent, id_or_prefix, env: ENV)` <a id="method-c-find"></a> <a id="find-class_method"></a>
+One session by id, by an id prefix, or by path. An exact id wins; else a
+prefix of at least MIN_PREFIX characters must match exactly one id; a String
+containing "/" (or starting with "~") is a path and matches Session#path. nil
+when nothing matches. Raises AmbiguousSession when more than one does — which
+a path always does for the SQLite-backed agents (opencode, copilot,
+cursor_ide), where every session shares the database path; look those up by
+id. Raises ArgumentError for a prefix shorter than MIN_PREFIX that is not an
+exact id.
+
+Stat-only, like sessions, but a full sweep of the agent's store: a prefix is
+unique only once every id has been seen.
+- **@raise** [AmbiguousSession]
 
 ### `for_project(dir, env: ENV, agents: nil)` <a id="method-c-for_project"></a> <a id="for_project-class_method"></a>
 One project across every agent (or the agents: subset), lazily: adapters
@@ -90,6 +108,17 @@ include_events: true adds the agent's UI-level records to the stream where an
 adapter has them. They are excluded by default because they are bookkeeping,
 not conversation, and they outnumber real messages.
 
+Options are shared across agents: an option some reader takes (resolve_spills:
+is Claude's) is accepted for every agent and dropped for a reader that does
+not take it, so one call works for a mixed list. A key no reader takes still
+raises ArgumentError, so a typo is not ignored. read_options(agent) says which
+options actually apply.
+
+### `read_options(agent)` <a id="method-c-read_options"></a> <a id="read_options-class_method"></a>
+The read options this agent's reader acts on, e.g. [:include_events,
+:resolve_spills] for Claude. Raises UnsupportedFormat for an agent with no
+reader, as read does.
+
 ### `register(adapter_class)` <a id="method-c-register"></a> <a id="register-class_method"></a>
 Re-registering a name deliberately replaces it, so a consumer can ship a
 corrected adapter for an agent whose layout moved before the gem catches up.
@@ -98,7 +127,7 @@ corrected adapter for an agent whose layout moved before the gem catches up.
 ### `registry()` <a id="method-c-registry"></a> <a id="registry-class_method"></a>
 Not documented.
 
-### `sessions(agent, env: ENV, since: nil)` <a id="method-c-sessions"></a> <a id="sessions-class_method"></a>
+### `sessions(agent, env: ENV, since: nil, until: nil)` <a id="method-c-sessions"></a> <a id="sessions-class_method"></a>
 Lazy: consuming N sessions stats N files, never more. `since`, when given,
 must be a Time (or anything Time#>= accepts) — comparing updated_at (always a
 Time; every adapter populates it, from mtime or store metadata) against a
@@ -108,6 +137,11 @@ That raise happens on enumeration, not on this call, because the filter itself
 is lazy — `sessions(:x, since: bad).first(1)` can raise from inside `first`,
 not from this line. Raises MissingDependency or UnreadableStore for opencode
 under the same conditions described on for_project below.
+
+until: is the matching upper bound, also on updated_at, and EXCLUSIVE: since:
+is >=, until: is <, so back-to-back windows (one week, then the next) never
+count a session twice. Same type rule and same lazy raise as since:. `until`
+is a Ruby keyword, so the value is read through binding.
 
 ### `unresolved_project_count(agent, env: ENV)` <a id="method-c-unresolved_project_count"></a> <a id="unresolved_project_count-class_method"></a>
 Companion to `projects`/`project_paths`, which both exclude a session whose
@@ -144,6 +178,7 @@ Not documented.
 - [doc/Agent/Sessions/Adapters/Opencode.md](doc/Agent/Sessions/Adapters/Opencode.md)
 - [doc/Agent/Sessions/Adapters/Pi.md](doc/Agent/Sessions/Adapters/Pi.md)
 - [doc/Agent/Sessions/Adapters/Qwen.md](doc/Agent/Sessions/Adapters/Qwen.md)
+- [doc/Agent/Sessions/AmbiguousSession.md](doc/Agent/Sessions/AmbiguousSession.md)
 - [doc/Agent/Sessions/Audit.md](doc/Agent/Sessions/Audit.md)
 - [doc/Agent/Sessions/Audit/Finding.md](doc/Agent/Sessions/Audit/Finding.md)
 - [doc/Agent/Sessions/CLI.md](doc/Agent/Sessions/CLI.md)
@@ -152,6 +187,7 @@ Not documented.
 - [doc/Agent/Sessions/EnvOverride.md](doc/Agent/Sessions/EnvOverride.md)
 - [doc/Agent/Sessions/Error.md](doc/Agent/Sessions/Error.md)
 - [doc/Agent/Sessions/HomeExpansion.md](doc/Agent/Sessions/HomeExpansion.md)
+- [doc/Agent/Sessions/Interruption.md](doc/Agent/Sessions/Interruption.md)
 - [doc/Agent/Sessions/Location.md](doc/Agent/Sessions/Location.md)
 - [doc/Agent/Sessions/Message.md](doc/Agent/Sessions/Message.md)
 - [doc/Agent/Sessions/MissingDependency.md](doc/Agent/Sessions/MissingDependency.md)

@@ -477,6 +477,176 @@ class CodexReaderTest < Minitest::Test
     end
   end
 
+  # Most real outputs are content-item arrays. Their text is the result, not
+  # the JSON spelling of the array, so an exit line arrives unescaped.
+  def test_an_array_output_is_flattened_to_its_text
+    output = [{ type: "input_text", text: "Exit code: 0\n" }, { type: "input_text", text: "done" }]
+    with_session([tool_output("call_abc", output)]) do |reader|
+      assert_equal "Exit code: 0\ndone", reader.messages.first.parts.first.text
+    end
+  end
+
+  def test_an_array_output_keeps_images_in_raw_and_only_text_in_text
+    output = [{ type: "input_image", image_url: "data:image/png;base64,AAAA" }, { type: "input_text", text: "seen" }]
+    with_session([tool_output("call_abc", output)]) do |reader|
+      message = reader.messages.first
+      assert_equal "seen", message.parts.first.text
+      assert_equal "input_image", message.raw.dig("payload", "output", 0, "type")
+    end
+  end
+
+  def test_an_audio_item_in_an_output_is_not_text
+    output = [{ type: "input_text", text: "heard" }, { type: "input_audio", data: "AAAA" }]
+    with_session([tool_output("call_abc", output)]) do |reader|
+      assert_equal "heard", reader.messages.first.parts.first.text
+      assert_empty reader.warnings
+    end
+  end
+
+  def test_an_image_only_output_has_empty_text
+    with_session([tool_output("call_abc", [{ type: "input_image", image_url: "data:," }])]) do |reader|
+      assert_equal "", reader.messages.first.parts.first.text
+    end
+  end
+
+  # tool_search_output's list is data, not content items, and stays JSON.
+  def test_an_array_of_other_hashes_stays_json
+    output = [{ name: "shell" }]
+    with_session([tool_output("call_abc", output)]) do |reader|
+      assert_equal JSON.generate(output), reader.messages.first.parts.first.text
+    end
+  end
+
+  def test_a_tool_result_without_a_recorded_outcome_has_no_error_flag
+    with_session([tool_output("call_abc", "Exit code: 1\nOutput:\nboom")]) do |reader|
+      assert_nil reader.messages.first.parts.first.error?
+    end
+  end
+
+  def test_a_failed_mcp_item_marks_its_output_as_an_error
+    records = [mcp_item("call_mcp", status: "failed", is_error: true), function_output("call_mcp", "boom")]
+    with_session(records) do |reader|
+      assert_same true, reader.messages.first.parts.first.error?
+    end
+  end
+
+  def test_a_completed_mcp_item_marks_its_output_as_a_success
+    records = [mcp_item("call_mcp", status: "completed", is_error: false), function_output("call_mcp", "ok")]
+    with_session(records) do |reader|
+      assert_same false, reader.messages.first.parts.first.error?
+    end
+  end
+
+  def test_an_mcp_item_without_is_error_falls_back_to_its_status
+    records = [mcp_item("call_mcp", status: "failed", is_error: nil), function_output("call_mcp", "boom")]
+    with_session(records) do |reader|
+      assert_same true, reader.messages.first.parts.first.error?
+    end
+  end
+
+  def test_an_mcp_item_without_a_result_uses_its_status
+    item = mcp_item("call_mcp", status: "failed", is_error: nil)
+    item[:payload][:item].delete(:result)
+    with_session([item, function_output("call_mcp", "boom")]) do |reader|
+      assert_same true, reader.messages.first.parts.first.error?
+    end
+  end
+
+  def test_an_mcp_item_with_no_usable_signal_sets_no_flag
+    records = [mcp_item("call_mcp", status: "inProgress", is_error: nil), function_output("call_mcp", "?")]
+    with_session(records) do |reader|
+      assert_nil reader.messages.first.parts.first.error?
+    end
+  end
+
+  # A command's exit code is not the tool call's: its id matches no call_id.
+  def test_a_command_execution_item_is_never_paired_with_a_call
+    command = { type: "event_msg", timestamp: STAMP,
+                payload: { type: "item_completed",
+                           item: { type: "CommandExecution", id: "call_abc", exit_code: 1, status: "failed" } } }
+    with_session([command, tool_output("call_abc", "x")]) do |reader|
+      assert_nil reader.messages.first.parts.first.error?
+    end
+  end
+
+  def test_the_legacy_mcp_end_event_marks_an_err_result
+    records = [mcp_end("call_mcp", { Err: "user rejected MCP tool call" }), function_output("call_mcp", "x")]
+    with_session(records) do |reader|
+      assert_same true, reader.messages.first.parts.first.error?
+    end
+  end
+
+  def test_the_legacy_mcp_end_event_reads_is_error_from_an_ok_result
+    records = [mcp_end("call_a", { Ok: { content: [], isError: true } }), function_output("call_a", "x"),
+               mcp_end("call_b", { Ok: { content: [] } }), function_output("call_b", "y"),
+               mcp_end("call_c", "not a result"), function_output("call_c", "z"),
+               mcp_end("call_d", { Ok: "not a tool result" }), function_output("call_d", "w")]
+    with_session(records) do |reader|
+      assert_equal([true, false, nil, nil], reader.messages.map { |message| message.parts.first.error? })
+    end
+  end
+
+  def test_the_legacy_json_exit_code_sets_the_flag
+    failed = JSON.generate(output: "boom", metadata: { exit_code: 2, duration_seconds: 0.1 })
+    passed = JSON.generate(output: "ok", metadata: { exit_code: 0, duration_seconds: 0.1 })
+    records = [function_output("a", failed), function_output("b", passed),
+               function_output("c", "{not json"), function_output("d", '{"metadata":"x"}'),
+               function_output("e", '{"metadata":{"exit_code":"0"}}')]
+    with_session(records) do |reader|
+      assert_equal([true, false, nil, nil, nil], reader.messages.map { |message| message.parts.first.error? })
+    end
+  end
+
+  # An outcome seen in one pass must not leak into a pass nested inside it.
+  def test_a_nested_pass_keeps_its_own_outcomes
+    records = [mcp_item("call_mcp", status: "failed", is_error: true), function_output("call_mcp", "boom")]
+    with_session(records, include_events: true) do |reader|
+      flags = []
+      reader.each_message do |message|
+        reader.each_message { |_inner| nil }
+        flags << message.parts.first.error? if message.role == :tool
+      end
+      assert_equal [true], flags
+    end
+  end
+
+  def test_interruptions_are_read_from_turn_aborted_events_without_include_events
+    aborted = { type: "event_msg", timestamp: STAMP,
+                payload: { type: "turn_aborted", turn_id: "turn-1", reason: "interrupted" } }
+    malformed = { type: "event_msg", timestamp: STAMP, payload: { type: "turn_aborted", reason: 7 } }
+    with_session([user_message("go"), aborted, malformed]) do |reader|
+      assert_equal 1, reader.messages.size
+      interruptions = reader.interruptions
+      assert_equal([%w[interrupted turn-1], [nil, nil]], interruptions.map { |i| [i.reason, i.turn_id] })
+      assert_equal Time.iso8601(STAMP), interruptions.first.at
+      assert_equal "turn_aborted", interruptions.first.raw.dig("payload", "type")
+    end
+  end
+
+  def test_no_interruptions_is_an_empty_list
+    with_session([user_message("go")]) { |reader| assert_equal [], reader.interruptions }
+  end
+
+  def test_first_message_at_skips_untimed_records
+    untimed = message_record("user", "input_text", "early").except(:timestamp)
+    with_session([untimed, user_message("later")]) do |reader|
+      assert_equal Time.iso8601(STAMP), reader.first_message_at
+    end
+  end
+
+  def test_first_message_at_is_nil_without_a_timestamped_message
+    with_session([message_record("user", "input_text", "x").except(:timestamp)]) do |reader|
+      assert_nil reader.first_message_at
+    end
+  end
+
+  # resolve_spills is Claude's; read accepts it for Codex and ignores it.
+  def test_read_ignores_a_shared_option_codex_does_not_take
+    with_session([user_message("hi")], resolve_spills: false) do |reader|
+      assert_equal ["hi"], reader.messages.map(&:text)
+    end
+  end
+
   private
 
   # --- reader conformance fixtures ---
@@ -521,6 +691,26 @@ class CodexReaderTest < Minitest::Test
   def tool_output(call_id, output)
     { type: "response_item", timestamp: STAMP,
       payload: { type: "custom_tool_call_output", call_id: call_id, output: output } }
+  end
+
+  def function_output(call_id, output)
+    { type: "response_item", timestamp: STAMP,
+      payload: { type: "function_call_output", call_id: call_id, output: output } }
+  end
+
+  # Paginated history: one item_completed per finished item, shaped as the
+  # Codex 0.172 McpToolCall items are.
+  def mcp_item(id, status:, is_error:)
+    result = is_error.nil? ? { content: [] } : { content: [], isError: is_error }
+    { type: "event_msg", timestamp: STAMP,
+      payload: { type: "item_completed",
+                 item: { type: "McpToolCall", id: id, server: "s", tool: "t", status: status, result: result } } }
+  end
+
+  # Legacy history: McpToolCallEndEvent, whose result is a serde Result.
+  def mcp_end(call_id, result)
+    { type: "event_msg", timestamp: STAMP,
+      payload: { type: "mcp_tool_call_end", call_id: call_id, invocation: {}, duration: "1s", result: result } }
   end
 
   def event_msg(type)

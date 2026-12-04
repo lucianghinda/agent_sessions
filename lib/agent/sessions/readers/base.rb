@@ -27,6 +27,13 @@ module Agent
 
             attr_reader :session
 
+            # The keyword options this reader's constructor takes. Declared, not
+            # read from initialize's parameters: a subclass that forwards **rest
+            # would look as if it took anything. Agent::Sessions.read uses this to
+            # drop a shared option a reader does not take, and
+            # Agent::Sessions.read_options exposes it as a capability query.
+            def self.options = %i[include_events]
+
             def initialize(session, include_events: false)
               @session = session
               @include_events = include_events
@@ -124,6 +131,24 @@ module Agent
             end
 
             def round_trips = each_round_trip.to_a
+
+            # When the conversation started, by its own record: the timestamp of
+            # the first message that has one. Session#started_at comes from a stat
+            # (file birthtime for Claude, which is nil on filesystems that do not
+            # record it, and which a test cannot set) or a filename, so this is the
+            # answer to use when the session's own clock matters. Streams and stops
+            # at the first timestamped message, so it reads a few records, not the
+            # file. Events count when include_events is set. nil when no message
+            # carries a usable timestamp.
+            def first_message_at
+              each_message { |message| return message.at if message.at }
+              nil
+            end
+
+            # Turns that ended early, as Interruption values, or nil where this
+            # reader does not know of a structured record for them. nil, not [], so
+            # "not recorded" never reads as "never interrupted". Codex overrides it.
+            def interruptions = nil
 
             # False here: most stores are an append-only list of records and no
             # format names which of them belong to one model response.

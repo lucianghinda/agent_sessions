@@ -7,7 +7,7 @@ module Agent
             agent :claude
             label "Claude Code"
             documented true
-            verified_on "2026-08-05"
+            verified_on "2026-12-04"
             fidelity :full
 
             homedir :claude_code

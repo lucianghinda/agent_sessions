@@ -42,6 +42,7 @@ class PackagingTest < Minitest::Test
     lib/agent/sessions/adapters/opencode.rb
     lib/agent/sessions/adapters/pi.rb
     lib/agent/sessions/adapters/qwen.rb
+    lib/agent/sessions/ambiguous_session.rb
     lib/agent/sessions/audit.rb
     lib/agent/sessions/check.rb
     lib/agent/sessions/cli.rb
@@ -49,6 +50,7 @@ class PackagingTest < Minitest::Test
     lib/agent/sessions/env_override.rb
     lib/agent/sessions/error.rb
     lib/agent/sessions/home_expansion.rb
+    lib/agent/sessions/interruption.rb
     lib/agent/sessions/location.rb
     lib/agent/sessions/message.rb
     lib/agent/sessions/missing_dependency.rb

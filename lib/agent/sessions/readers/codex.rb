@@ -33,9 +33,12 @@ module Agent
             # gem will never read them. Recognized-and-unreadable is a different thing
             # from unrecognized, and only the second deserves a warning — a warning
             # that fires on a permanent, understood condition is noise on every read.
+            # input_audio is the same judgement: a tool output item type in the
+            # Codex source (rust-v0.172.0) with no part type here to hold it.
             CONTENT_PARTS = { "input_text" => :text, "output_text" => :text, "text" => :text,
                               "summary_text" => :text, "input_image" => :image,
-                              "output_image" => :image, "encrypted_content" => :unknown }.freeze
+                              "output_image" => :image, "encrypted_content" => :unknown,
+                              "input_audio" => :unknown }.freeze
 
             # Every entry past the first three in each list came from running this
             # reader over all 415 files and reading its own warnings: a 25-file sample
@@ -89,12 +92,46 @@ module Agent
               mapped
             end
 
+            # Streams as Base does, with one addition: the tool outcomes Codex
+            # records in item_completed events are collected during this pass, so
+            # a later tool output can carry its error flag. The map is saved and
+            # restored rather than shared, so a pass nested inside another (a
+            # caller reading the same session twice at once) cannot clear it.
+            def each_message(&block)
+              return enum_for(:each_message) unless block
+
+              outer = @tool_errors
+              @tool_errors = {}
+              begin
+                super
+              ensure
+                @tool_errors = outer
+              end
+            end
+
+            # Each turn that ended early, as an Interruption. Codex writes an
+            # event_msg of type turn_aborted for it (4 on this machine, all with
+            # reason "interrupted", 2026-12-04). Not every one is a user stop:
+            # reason may also be replaced, review_ended or budget_limited, so a
+            # caller counting user interruptions filters on "interrupted". Its own pass, like compactions:
+            # these are events, so `each_message` hides them unless
+            # include_events is set, and a caller asking only for them should not
+            # need to turn on all events.
+            def interruptions
+              found = []
+              each_record { |record, _line| (interruption = interruption_for(record)) && found << interruption }
+              found
+            end
+
             private
+
+            # Empty outside a message pass, so a stray write goes nowhere.
+            def tool_errors = @tool_errors || {}
 
             def message_for(record, line_number)
               type = record["type"]
               return nil if NON_MESSAGE_TYPES.include?(type) || type == "compacted"
-              return event_message(record) if type == "event_msg"
+              return note_outcome(record) || event_message(record) if type == "event_msg"
 
               payload = record["payload"]
               unless type == "response_item" && payload.is_a?(Hash)
@@ -166,9 +203,49 @@ module Agent
             end
 
             def tool_output_message(record, payload)
-              part = Part.new(type: :tool_result, call_id: payload["call_id"],
-                              text: stringify(payload, CALL_OUTPUTS))
+              call_id = payload["call_id"]
+              part = Part.new(type: :tool_result, call_id: call_id,
+                              text: output_text(payload), error: error_for(call_id, payload["output"]))
               build(record, :tool, [part])
+            end
+
+            def error_for(call_id, output)
+              flag = tool_errors[call_id]
+              flag.nil? ? exit_code_flag(output) : flag
+            end
+
+            # Codex up to 0.131 wrote shell output as a JSON string,
+            # {"output": ..., "metadata": {"exit_code": N, "duration_seconds": F}}
+            # (format_exec_output_for_model_structured, removed in 0.132). The
+            # exit code is structured there, so it counts. Newer versions write
+            # "Exit code: N" as prose, which is never parsed: that would be a guess
+            # from text. No such record is left on this machine (2026-12-04).
+            def exit_code_flag(output)
+              return unless output.is_a?(String) && output.start_with?("{")
+
+              code = JSON.parse(output).dig("metadata", "exit_code")
+              code.is_a?(Integer) ? !code.zero? : nil
+            rescue JSON::ParserError, TypeError
+              nil
+            end
+
+            # Most real outputs are not a String: 1,120 of 1,138 custom_tool_call
+            # outputs and 87 of 301 function_call outputs on this machine
+            # (2026-12-04, Codex 0.172) are an array of content items, mostly
+            # input_text, sometimes with an input_image. Their text is joined the
+            # way Claude's tool_result arrays are, with no separator; images stay
+            # in raw. An array holding anything else (tool_search_output's tool
+            # list) is not content and keeps the JSON spelling below.
+            def output_text(payload)
+              value = payload["output"]
+              return stringify(payload, CALL_OUTPUTS) unless content_items?(value)
+
+              value.filter_map { |item| item["text"].to_s if CONTENT_PARTS[item["type"]] == :text }.join
+            end
+
+            def content_items?(value)
+              value.is_a?(Array) && !value.empty? &&
+                value.all? { |item| item.is_a?(Hash) && CONTENT_PARTS.key?(item["type"]) }
             end
 
             # A call's input is a String for some record types and a Hash for others
@@ -191,6 +268,64 @@ module Agent
               type = payload.is_a?(Hash) ? payload["type"] : nil
               build(record, :system, [Part.new(type: :unknown, text: type)])
             end
+
+            # Codex 0.172 writes an item_completed event for each finished item.
+            # Only McpToolCall items share their id with a tool call's call_id
+            # (54 of 54 on this machine, 2026-12-04, each written before the
+            # output). CommandExecution items carry an exit_code too, but their
+            # ids match no call_id (0 of 1,288): they are commands run inside a
+            # tool, not the tool call, so pairing them would be a guess.
+            # Always returns nil, so the event itself is still handled as one.
+            #
+            # Rollouts in the default "legacy" history mode (session_meta
+            # history_mode) write mcp_tool_call_end instead, with call_id and a
+            # serde Result: {"Ok": CallToolResult} or {"Err": String}. Read from
+            # the Codex source (protocol.rs McpToolCallEndEvent, rust-v0.172.0);
+            # every rollout on this machine is "paginated", so no real one was seen.
+            def note_outcome(record)
+              id, flag = outcome_of(record["payload"])
+              tool_errors[id] = flag if id.is_a?(String) && !flag.nil?
+              nil
+            end
+
+            def outcome_of(payload)
+              return unless payload.is_a?(Hash)
+
+              case payload["type"]
+              when "item_completed"
+                item = payload["item"]
+                [item["id"], mcp_error_flag(item)] if item.is_a?(Hash) && item["type"] == "McpToolCall"
+              when "mcp_tool_call_end"
+                [payload["call_id"], mcp_end_flag(payload["result"])]
+              end
+            end
+
+            def mcp_end_flag(result)
+              return unless result.is_a?(Hash)
+              return true if result.key?("Err")
+
+              ok = result["Ok"]
+              ok.is_a?(Hash) ? ok["isError"] == true : nil
+            end
+
+            # result.isError is MCP's own flag. status is the fallback: on the
+            # real records "failed" and isError true always came together.
+            def mcp_error_flag(item)
+              flag = item.dig("result", "isError") if item["result"].is_a?(Hash)
+              return flag if [true, false].include?(flag)
+
+              { "failed" => true, "completed" => false }[item["status"]]
+            end
+
+            def interruption_for(record)
+              payload = record["payload"]
+              return unless record["type"] == "event_msg" && payload.is_a?(Hash) && payload["type"] == "turn_aborted"
+
+              Interruption.new(at: time_from(record["timestamp"]), reason: string_or_nil(payload["reason"]),
+                               turn_id: string_or_nil(payload["turn_id"]), raw: record)
+            end
+
+            def string_or_nil(value) = value.is_a?(String) ? value : nil
 
             def cumulative_usage(record)
               source = case record["type"]

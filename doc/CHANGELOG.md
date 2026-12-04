@@ -2,6 +2,15 @@
 
 - Show optional Codex session names in `list`, truncated to 30 Unicode grapheme clusters with an ellipsis. The Ruby API's `Session#name` and JSON output retain the full name; unavailable names remain nil/null.
 - Resolve names lazily from Codex's session index once per adapter instance, using the last usable entry for each session ID. Missing or malformed name metadata does not prevent listing sessions.
+- `Part#error?`: a normalized tool-failure flag on `:tool_result` parts. It is `true` or `false` only where the agent recorded it, and `nil` otherwise, never guessed from output text. Claude reads `tool_result.is_error` (absent on about a third of real results, so those stay `nil`). Codex reads MCP outcomes (the `McpToolCall` item's `result.isError` or `status`, linked by call id, or the legacy `mcp_tool_call_end` result) and the `metadata.exit_code` of shell output from Codex 0.131 and older. `Part` gains a fifth member, `error`, with a nil default: existing `Part.new` calls keep working, and `to_h` and `==` now include it
+- Codex tool outputs recorded as arrays of `input_text` items (most outputs in Codex 0.172) are flattened to plain text, as Claude's already are; images stay in `raw`, and non-content arrays keep their JSON spelling
+- `Agent::Sessions.read` accepts the shared reader options for every agent and ignores the ones a reader does not use, so `resolve_spills:` no longer raises for Codex. A key no reader knows still raises `ArgumentError`. New `Agent::Sessions.read_options(agent)` and `Readers::Base.options` say which options apply
+- `reader.first_message_at`: the timestamp of the first message, for when `Session#started_at` (file birthtime for Claude, filename time for Codex) is nil or is not the session's own clock. `sessions` stays stat-only
+- `Agent::Sessions.sessions(agent, until:)`: an exclusive upper bound on `updated_at`, matching the inclusive `since:`
+- `Agent::Sessions.find(agent, id_or_prefix)`: lookup by exact id, a unique prefix of 8 or more characters, or a path. Raises the new `Agent::Sessions::AmbiguousSession` (with `#candidates`) when more than one session matches
+- `reader.interruptions`: Codex `turn_aborted` events as `Interruption` values (`at`, `reason`, `turn_id`, `raw`), without turning on `include_events`; filter on `reason == "interrupted"` for user stops. `nil` for readers that know of no structured record
+- Documented what Codex does not record, checked against its source at rust-v0.172.0: approval decisions and hook blocks are not persisted; only the text sent back to the model remains
+- Claude and Codex adapters re-verified against real installs on 2026-12-04 (Codex CLI 0.172)
 
 ## 0.4.1 (2026-09-10)
 

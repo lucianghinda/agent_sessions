@@ -7,7 +7,7 @@ module Agent
             agent :codex
             label "Codex CLI"
             documented false
-            verified_on "2026-07-21"
+            verified_on "2026-12-04"
             fidelity :full
 
             homedir :codex

@@ -487,6 +487,32 @@ class ClaudeReaderTest < Minitest::Test
     end
   end
 
+  # is_error is recorded as a boolean or not at all; absent is unknown, not
+  # success, so it stays nil.
+  def test_tool_result_is_error_becomes_the_part_error_flag
+    results = [{ type: "tool_result", tool_use_id: "t1", content: "boom", is_error: true },
+               { type: "tool_result", tool_use_id: "t2", content: "ok", is_error: false },
+               { type: "tool_result", tool_use_id: "t3", content: "ok" },
+               { type: "tool_result", tool_use_id: "t4", content: "ok", is_error: "yes" }]
+    with_session([user_parts(results)]) do |reader|
+      assert_equal [true, false, nil, nil], reader.messages.first.parts.map(&:error?)
+    end
+  end
+
+  def test_parts_other_than_tool_results_have_no_error_flag
+    with_session([assistant_turn("hi")]) do |reader|
+      assert_nil reader.messages.first.parts.first.error?
+    end
+  end
+
+  def test_read_options_names_what_the_claude_reader_takes
+    assert_equal %i[include_events resolve_spills], Agent::Sessions.read_options(:claude)
+  end
+
+  def test_claude_records_no_structured_interruption
+    with_session([user_turn("hi")]) { |reader| assert_nil reader.interruptions }
+  end
+
   private
 
   # --- reader conformance fixtures ---

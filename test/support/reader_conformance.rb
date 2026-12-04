@@ -161,4 +161,35 @@ module ReaderConformance
       assert_kind_of Enumerator, reader.each_round_trip
     end
   end
+
+  # Agent::Sessions.read takes the shared options for every agent and drops
+  # the ones a reader does not use, so a mixed list reads with one call.
+  def test_conformance_read_accepts_every_shared_option
+    conformance_hello(include_events: false, resolve_spills: false) do |reader|
+      assert_equal "hello", reader.messages.first.text
+    end
+  end
+
+  def test_conformance_first_message_at_is_the_first_timestamped_message
+    conformance_hello do |reader|
+      assert_equal reader.messages.filter_map(&:at).first, reader.first_message_at
+    end
+  end
+
+  # nil means "this format records none"; a list means it does.
+  def test_conformance_interruptions_are_a_list_or_nil
+    conformance_hello do |reader|
+      interruptions = reader.interruptions
+      next if interruptions.nil?
+
+      assert_kind_of Array, interruptions
+      interruptions.each { |interruption| assert_kind_of Agent::Sessions::Interruption, interruption }
+    end
+  end
+
+  def test_conformance_parts_record_an_error_flag_only_as_a_boolean_or_nil
+    conformance_hello do |reader|
+      reader.messages.flat_map(&:parts).each { |part| assert_includes [true, false, nil], part.error? }
+    end
+  end
 end

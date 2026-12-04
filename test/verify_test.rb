@@ -117,14 +117,18 @@ class VerifyTest < Minitest::Test
   end
 
   def test_doctor_flags_stale_verification
-    checks = Agent::Sessions.doctor(:claude, env: { "HOME" => "/nonexistent" }, today: Date.new(2026, 12, 1))
+    checks = Agent::Sessions.doctor(:claude, env: { "HOME" => "/nonexistent" }, today: claude_verified + 91)
     staleness = checks.find { |c| c.claim.include?("verified") }
     assert_equal :drift, staleness.status
-    assert_includes staleness.detail, "2026-08-05"
+    assert_includes staleness.detail, claude_verified.to_s
   end
 
   def test_doctor_passes_fresh_verification
-    checks = Agent::Sessions.doctor(:claude, env: { "HOME" => "/nonexistent" }, today: Date.new(2026, 8, 1))
+    checks = Agent::Sessions.doctor(:claude, env: { "HOME" => "/nonexistent" }, today: claude_verified)
     assert_equal :pass, checks.find { |c| c.claim.include?("verified") }.status
   end
+
+  private
+
+  def claude_verified = Agent::Sessions::Adapters::Claude.verified_on_date
 end

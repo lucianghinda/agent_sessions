@@ -146,6 +146,57 @@ A `RoundTrip` carries `index`, `messages`, `usage`, and `recorded`, and derives 
 
 Claude names its groups (`message.id`); every other reader falls back to one round trip per message, and `round_trips_recorded?` answers `false` there — "not recorded" must never read as "none".
 
+### Finding sessions
+
+```ruby
+monday = Time.utc(2026, 11, 30)
+Agent::Sessions.sessions(:codex, since: monday, until: monday + 7 * 86_400)  # lazy, stat-only
+Agent::Sessions.find(:claude, "aaaaaaaa")             # exact id, unique prefix (8+ chars), or path
+```
+
+`since:` and `until:` filter on `updated_at`. `since:` is inclusive and `until:` is exclusive, so back-to-back weeks never count a session twice. `find` returns `nil` when nothing matches. It raises `Agent::Sessions::AmbiguousSession` (with `#candidates`) when more than one session matches, and `ArgumentError` for a prefix shorter than 8 characters that is not an exact id. For the SQLite-backed agents (opencode, Copilot CLI, Cursor IDE) every session shares the database path, so look those up by id.
+
+`Session#started_at` comes from a stat or a filename, never from the transcript. For Claude it is the file's birthtime: `nil` on filesystems that do not record one, and impossible to set in a test. For Codex it is the local-clock timestamp in the filename. When the session's own clock matters, read it from the transcript:
+
+```ruby
+Agent::Sessions.read(session).first_message_at  # timestamp of the first message; reads a few records
+```
+
+### Read options
+
+`Agent::Sessions.read` takes the same options for every agent. An option a reader does not use is ignored, so one call works on a mixed list. A key that no reader knows still raises `ArgumentError`.
+
+```ruby
+Agent::Sessions.read(session, include_events: false, resolve_spills: false)  # fine for Codex too
+Agent::Sessions.read_options(:claude)  # => [:include_events, :resolve_spills]
+Agent::Sessions.read_options(:codex)   # => [:include_events]
+```
+
+### Tool results, errors and interruptions
+
+A `:tool_result` part's `text` is the tool's output as plain text. Codex often records output as an array of `input_text` items; the reader joins their text, as it does for Claude. Images stay in `raw`.
+
+`Part#error?` is `true`, `false`, or `nil`. `nil` means the agent did not record whether the tool failed. It never means success, so test `part.error? == true`. The flag is never guessed from the output text.
+
+| Agent | Where `error?` comes from |
+| --- | --- |
+| Claude | `tool_result.is_error`. It is absent on about a third of real results, and those stay `nil`. |
+| Codex | MCP tool calls: the `McpToolCall` item's `result.isError` or `status`, or the legacy `mcp_tool_call_end` result. Codex 0.131 and older: the `metadata.exit_code` in a shell output. |
+| Others | Not read yet (`nil`). |
+
+Most Codex 0.132+ tool results have `error? == nil`. Codex writes `Exit code: N` only as text. Its `CommandExecution` items do have an exit code, but they describe commands run inside a tool and do not name the tool call they belong to.
+
+```ruby
+reader.interruptions  # Codex: Array of Interruption(at, reason, turn_id, raw); nil where not recorded
+```
+
+Codex records every turn that ended early as a `turn_aborted` event, and `reader.interruptions` returns all of them without `include_events: true`. Not all of them are user stops. `reason` is Codex's own word: `interrupted` (the user stopped it), `replaced`, `review_ended` or `budget_limited`, so filter on `reason == "interrupted"` to count user interruptions. Readers that know of no structured record return `nil` (Claude marks an interruption only in message text).
+
+What Codex does not record, checked against the Codex source at rust-v0.172.0 (2026-12-04):
+
+- **Approval decisions.** Approval requests and the user's reply are never written to the rollout. A denied call leaves only the text sent back to the model (for example `exec command rejected by user`). Codex also writes a `declined` status on `patch_apply_end` (legacy history) and on `CommandExecution` / `FileChange` items (paginated history). Codex's own code notes that the same rejection also covers some failures that are not user denials, so this gem does not report it as a denial.
+- **Hook blocks.** `hook_started` and `hook_completed` events are never persisted. A PreToolUse block leaves only text in the tool output (`Command blocked by PreToolUse hook: …`). A UserPromptSubmit hook's stop reason is discarded, so a blocked prompt leaves no structured record either. Content that a hook added carries `provenance: {type: "harness", hook: true}` in the message metadata, which is attribution, not a decision. All of it stays readable in `raw`.
+
 Pairing a call with the result that answers it, and rendering a session as a loop, live in the sibling [`agent_session_context`](https://github.com/lucianghinda/agent_session_context) gem, via its `agent-session-context loop` command.
 
 ### Errors
@@ -156,6 +207,7 @@ Every domain-specific error the gem raises descends from `Agent::Sessions::Error
 - Catch `Agent::Sessions::MissingDependency` when a SQLite-backed agent is enumerated without the optional `sqlite3` gem installed.
 - Catch `Agent::Sessions::UnsupportedFormat` when `read` is called on a session whose format has no reader (Cursor CLI and Cursor IDE).
 - Catch `Agent::Sessions::UnreadableStore` when a store exists but cannot be opened.
+- Catch `Agent::Sessions::AmbiguousSession` when `find` matches more than one session; `#candidates` lists them.
 
 ## Roadmap
 

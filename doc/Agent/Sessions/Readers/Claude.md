@@ -44,6 +44,10 @@ How Claude Code points at output too large to inline. It is prose, not a
 structured field — 24 real tool_result parts and 149 attachments carry this
 sentence — so the path has to be matched out of the text.
 
+## Public Class Methods
+### `options()` <a id="method-c-options"></a> <a id="options-class_method"></a>
+Not documented.
+
 ## Public Instance Methods
 ### `branching?()` <a id="method-i-branching-3F"></a> <a id="branching?-instance_method"></a>
 Every uuid-bearing record names the record it followed, and 380 branch points

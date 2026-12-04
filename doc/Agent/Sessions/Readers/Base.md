@@ -32,6 +32,14 @@ this gem's worst failure mode.
 ### `session` [R] <a id="attribute-i-session"></a> <a id="session-instance_method"></a>
 Returns the value of attribute session.
 
+## Public Class Methods
+### `options()` <a id="method-c-options"></a> <a id="options-class_method"></a>
+The keyword options this reader's constructor takes. Declared, not read from
+initialize's parameters: a subclass that forwards **rest would look as if it
+took anything. Agent::Sessions.read uses this to drop a shared option a reader
+does not take, and Agent::Sessions.read_options exposes it as a capability
+query.
+
 ## Public Instance Methods
 ### `branching?()` <a id="method-i-branching-3F"></a> <a id="branching?-instance_method"></a>
 Whether this agent records which turn each turn followed. False here: most
@@ -73,8 +81,22 @@ noise.
 ### `fidelity()` <a id="method-i-fidelity"></a> <a id="fidelity-instance_method"></a>
 Not documented.
 
+### `first_message_at()` <a id="method-i-first_message_at"></a> <a id="first_message_at-instance_method"></a>
+When the conversation started, by its own record: the timestamp of the first
+message that has one. Session#started_at comes from a stat (file birthtime for
+Claude, which is nil on filesystems that do not record it, and which a test
+cannot set) or a filename, so this is the answer to use when the session's own
+clock matters. Streams and stops at the first timestamped message, so it reads
+a few records, not the file. Events count when include_events is set. nil when
+no message carries a usable timestamp.
+
 ### `initialize(session, include_events: false)` <a id="method-i-initialize"></a> <a id="initialize-instance_method"></a>
 - **@return** [Base] a new instance of Base
+
+### `interruptions()` <a id="method-i-interruptions"></a> <a id="interruptions-instance_method"></a>
+Turns that ended early, as Interruption values, or nil where this reader does
+not know of a structured record for them. nil, not [], so "not recorded" never
+reads as "never interrupted". Codex overrides it.
 
 ### `messages()` <a id="method-i-messages"></a> <a id="messages-instance_method"></a>
 Eager, for sessions small enough to hold. The design doc offers both and names

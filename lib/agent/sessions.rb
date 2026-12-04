@@ -17,6 +17,10 @@ module Agent
 
     STALE_AFTER_DAYS = 90
 
+    # Shortest id prefix Agent::Sessions.find accepts. 8 hex characters is the
+    # first group of a UUID, the length people copy from a listing.
+    MIN_PREFIX = 8
+
     class << self
       # Re-registering a name deliberately replaces it, so a consumer can ship a
       # corrected adapter for an agent whose layout moved before the gem catches up.
@@ -55,9 +59,37 @@ module Agent
       # `first`, not from this line.
       # Raises MissingDependency or UnreadableStore for opencode under the same
       # conditions described on for_project below.
-      def sessions(agent, env: ENV, since: nil)
+      #
+      # until: is the matching upper bound, also on updated_at, and EXCLUSIVE:
+      # since: is >=, until: is <, so back-to-back windows (one week, then the
+      # next) never count a session twice. Same type rule and same lazy raise as
+      # since:. `until` is a Ruby keyword, so the value is read through binding.
+      def sessions(agent, env: ENV, since: nil, until: nil)
+        before = binding.local_variable_get(:until)
         list = adapter_for(agent).new(env: env).sessions
-        since ? list.select { |session| session.updated_at >= since } : list
+        list = list.select { |session| session.updated_at >= since } if since
+        list = list.select { |session| session.updated_at < before } if before
+        list
+      end
+
+      # One session by id, by an id prefix, or by path. An exact id wins; else a
+      # prefix of at least MIN_PREFIX characters must match exactly one id; a
+      # String containing "/" (or starting with "~") is a path and matches
+      # Session#path. nil when nothing matches. Raises AmbiguousSession when more
+      # than one does — which a path always does for the SQLite-backed agents
+      # (opencode, copilot, cursor_ide), where every session shares the database
+      # path; look those up by id. Raises ArgumentError for a prefix shorter than
+      # MIN_PREFIX that is not an exact id.
+      #
+      # Stat-only, like sessions, but a full sweep of the agent's store: a
+      # prefix is unique only once every id has been seen.
+      def find(agent, id_or_prefix, env: ENV)
+        key = id_or_prefix.to_s
+        matches = matching_sessions(sessions(agent, env: env), key)
+        return matches.first if matches.size <= 1
+
+        raise AmbiguousSession.new("#{matches.size} #{agent} sessions match #{key.inspect}: " \
+                                   "#{matches.map(&:id).join(", ")}", candidates: matches)
       end
 
       # One project across every agent (or the agents: subset), lazily: adapters
@@ -136,15 +168,22 @@ module Agent
       # include_events: true adds the agent's UI-level records to the stream where
       # an adapter has them. They are excluded by default because they are
       # bookkeeping, not conversation, and they outnumber real messages.
+      #
+      # Options are shared across agents: an option some reader takes
+      # (resolve_spills: is Claude's) is accepted for every agent and dropped for
+      # a reader that does not take it, so one call works for a mixed list. A key
+      # no reader takes still raises ArgumentError, so a typo is not ignored.
+      # read_options(agent) says which options actually apply.
       def read(session, **options)
-        klass = adapter_for(session.agent).reader_class
-        unless klass
-          raise UnsupportedFormat,
-                "no reader for #{session.agent} yet; Session#fidelity says #{session.fidelity}"
-        end
-
-        klass.new(session, **options)
+        klass = reader_class_for(session.agent)
+        ignored = shared_read_options - klass.options
+        klass.new(session, **options.except(*ignored))
       end
+
+      # The read options this agent's reader acts on, e.g. [:include_events,
+      # :resolve_spills] for Claude. Raises UnsupportedFormat for an agent with
+      # no reader, as read does.
+      def read_options(agent) = reader_class_for(agent).options
 
       def verify(agent = nil, env: ENV)
         targets = agent ? [adapter_for(agent)] : registry.values
@@ -171,6 +210,32 @@ module Agent
       end
 
       private
+
+      def reader_class_for(agent)
+        adapter = adapter_for(agent)
+        adapter.reader_class or
+          raise UnsupportedFormat, "no reader for #{agent} yet; Session#fidelity says #{adapter.fidelity_value}"
+      end
+
+      def shared_read_options
+        registry.values.filter_map(&:reader_class).flat_map(&:options).uniq
+      end
+
+      def matching_sessions(list, key)
+        return sessions_at_path(list, File.expand_path(key)) if key.include?("/") || key.start_with?("~")
+
+        exact, prefixed = list.select { |session| session.id.to_s.start_with?(key) }
+                              .partition { |session| session.id.to_s == key }
+        exact.any? ? exact : checked_prefix(key, prefixed)
+      end
+
+      def sessions_at_path(list, path) = list.select { |session| session.path == path }.to_a
+
+      def checked_prefix(key, matches)
+        return matches if key.length >= MIN_PREFIX
+
+        raise ArgumentError, "id prefix #{key.inspect} is shorter than #{MIN_PREFIX} characters"
+      end
 
       def adapter_for(agent)
         registry.fetch(agent) do

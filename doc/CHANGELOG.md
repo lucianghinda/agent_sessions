@@ -1,4 +1,4 @@
-## Unreleased
+## 0.5.0 (2026-12-07)
 
 - Show optional Codex session names in `list`, truncated to 30 Unicode grapheme clusters with an ellipsis. The Ruby API's `Session#name` and JSON output retain the full name; unavailable names remain nil/null.
 - Resolve names lazily from Codex's session index once per adapter instance, using the last usable entry for each session ID. Missing or malformed name metadata does not prevent listing sessions.

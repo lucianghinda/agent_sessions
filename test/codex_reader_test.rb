@@ -18,6 +18,105 @@ class CodexReaderTest < Minitest::Test
     end
   end
 
+  def test_extracts_prompts_from_completed_user_message_items
+    records = [user_prompt_item("same\nmultiline"), user_prompt_item("same\nmultiline")]
+    with_session(records) do |reader|
+      prompts = reader.each_prompt.to_a
+      assert_equal ["same\nmultiline", "same\nmultiline"], prompts.map(&:text)
+      assert_equal [Time.iso8601(STAMP), Time.iso8601(STAMP)], prompts.map(&:at)
+      assert_equal [:item_completed, :item_completed], prompts.map(&:source)
+    end
+  end
+
+  def test_extracts_prompts_from_legacy_user_message_events
+    with_session([legacy_user_prompt("hello\nthere")]) do |reader|
+      prompt = reader.each_prompt.first
+      assert_equal "hello\nthere", prompt.text
+      assert_equal :user_message, prompt.source
+    end
+  end
+
+  def test_ignores_response_items_without_replaying_them_as_prompts
+    records = [user_message("message event"), assistant_message("reply"),
+               user_prompt_item("recorded prompt")]
+    with_session(records) do |reader|
+      assert_equal ["recorded prompt"], reader.each_prompt.map(&:text)
+    end
+  end
+
+  def test_warns_when_user_prompt_records_have_no_usable_prompt
+    unusable = { type: "event_msg", timestamp: STAMP,
+                 payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "image" }] } } }
+    with_session([unusable]) do |reader|
+      assert_empty reader.each_prompt.to_a
+      assert(reader.warnings.any? { |warning| warning.include?("user records") && warning.include?("prompt") })
+    end
+  end
+
+  def test_warns_when_a_user_response_item_has_no_prompt_event
+    with_session([user_message("harness context")]) do |reader|
+      assert_empty reader.each_prompt.to_a
+      assert(reader.warnings.any? { |warning| warning.include?("user records") && warning.include?("prompt") })
+    end
+  end
+
+  def test_ignores_nonstring_text_parts_and_empty_legacy_prompt_text
+    records = [legacy_user_prompt(""),
+               { type: "event_msg", timestamp: STAMP,
+                 payload: { type: "item_completed", item: { type: "UserMessage", content: [
+                   { type: "text", text: 17 }, { type: "text", text: "usable" }
+                 ] } } }]
+    with_session(records) do |reader|
+      assert_equal ["usable"], reader.each_prompt.map(&:text)
+      assert(reader.warnings.any? { |warning| warning.include?("line 3") && warning.include?("text part") })
+    end
+  end
+
+  def test_warns_for_an_empty_legacy_prompt_record
+    with_session([legacy_user_prompt("")]) do |reader|
+      assert_empty reader.each_prompt.to_a
+      assert(reader.warnings.any? { |warning| warning.include?("user records") && warning.include?("prompt") })
+    end
+  end
+
+  def test_each_prompt_yields_before_reading_the_rest_of_the_file
+    content = [session_meta, legacy_user_prompt("first"), event_msg("token_count")].map { |record| JSON.generate(record) }.join("\n")
+    with_raw_file(content + "\nnot json\n") do |reader|
+      assert_equal "first", reader.each_prompt.first.text
+      assert_empty reader.warnings
+    end
+  end
+
+  def test_collapses_matching_legacy_and_modern_representations_only
+    records = [legacy_user_prompt("same", STAMP), user_prompt_item("same", STAMP),
+               legacy_user_prompt("same", "2026-07-21T09:12:04.000Z")]
+    with_session(records) do |reader|
+      prompts = reader.each_prompt.to_a
+      assert_equal ["same", "same"], prompts.map(&:text)
+      assert_equal [:user_message, :user_message], prompts.map(&:source)
+    end
+  end
+
+  def test_warns_about_a_nonstring_legacy_prompt_and_continues
+    malformed = legacy_user_prompt("ignored")
+    malformed[:payload][:message] = 7
+    with_session([legacy_user_prompt("before"), malformed, legacy_user_prompt("after")]) do |reader|
+      assert_equal ["before", "after"], reader.each_prompt.map(&:text)
+      assert(reader.warnings.any? { |warning| warning.include?("line 3") && warning.include?("prompt") })
+    end
+  end
+
+  def test_invalid_utf8_record_warns_and_does_not_stop_later_prompts
+    malformed = "{\"type\":\"event_msg\",\"timestamp\":\"#{STAMP}\",\"payload\":{\"type\":\"user_message\",\"message\":\"\xFF\"}}"
+    content = [session_meta, legacy_user_prompt("before")].map { |record| JSON.generate(record) }.join("\n")
+    content += "\n#{malformed}\n#{JSON.generate(legacy_user_prompt("after"))}\n"
+
+    with_raw_file(content) do |reader|
+      assert_equal ["before", "after"], reader.each_prompt.map(&:text)
+      assert(reader.warnings.any? { |warning| warning.include?("line 3") && warning.include?("invalid encoding") })
+    end
+  end
+
   # Codex says "developer" where the normalized vocabulary says :system. The
   # spec pins four roles; raw keeps the original word for anyone who needs it.
   def test_developer_role_normalizes_to_system
@@ -675,6 +774,17 @@ class CodexReaderTest < Minitest::Test
 
   def user_message(text) = message_record("user", "input_text", text)
   def assistant_message(text) = message_record("assistant", "output_text", text)
+
+  def user_prompt_item(text, timestamp = STAMP)
+    { type: "event_msg", timestamp: timestamp,
+      payload: { type: "item_completed",
+                 item: { type: "UserMessage", content: [{ type: "text", text: text }] } } }
+  end
+
+  def legacy_user_prompt(text, timestamp = STAMP)
+    { type: "event_msg", timestamp: timestamp,
+      payload: { type: "user_message", message: text } }
+  end
 
   def reasoning(text)
     { type: "response_item", timestamp: STAMP,

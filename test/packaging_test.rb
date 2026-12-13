@@ -56,6 +56,7 @@ class PackagingTest < Minitest::Test
     lib/agent/sessions/missing_dependency.rb
     lib/agent/sessions/node.rb
     lib/agent/sessions/part.rb
+    lib/agent/sessions/prompt.rb
     lib/agent/sessions/readers/amp.rb
     lib/agent/sessions/readers/base.rb
     lib/agent/sessions/readers/claude.rb

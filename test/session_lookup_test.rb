@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "minitest/mock"
 
 # Finding sessions by time window, id, prefix and path, and the read options
 # every agent accepts. Codex rollout files keep the fixtures small: their
@@ -40,6 +41,41 @@ class SessionLookupTest < Minitest::Test
   def test_find_by_exact_id
     with_codex_store(FIRST => MONDAY, SECOND => MONDAY) do |env|
       assert_equal FIRST, Agent::Sessions.find(:codex, FIRST, env: env).id
+    end
+  end
+
+  def test_find_by_exact_id_builds_only_matching_codex_session
+    with_codex_store(FIRST => MONDAY, SECOND => MONDAY, OTHER => MONDAY) do |env, paths|
+      built_paths = record_jsonl_stats do
+        assert_equal FIRST, Agent::Sessions.find(:codex, FIRST, env: env).id
+      end
+
+      assert_equal [paths.fetch(FIRST)], built_paths
+    end
+  end
+
+  def test_find_by_exact_id_builds_only_matching_claude_session
+    with_home do |home, env|
+      paths = [FIRST, SECOND].to_h do |id|
+        [id, write("", home, ".claude", "projects", "-project", "#{id}.jsonl")]
+      end
+      built_paths = record_jsonl_stats do
+        assert_equal FIRST, Agent::Sessions.find(:claude, FIRST, env: env).id
+      end
+
+      assert_equal [paths.fetch(FIRST)], built_paths
+    end
+  end
+
+  def test_find_exact_id_includes_archived_sessions_and_reports_duplicates
+    with_codex_store(FIRST => MONDAY) do |env, paths, home|
+      archived = write("", home, ".codex", "archived_sessions",
+                        "rollout-2026-12-01T10-00-00-#{FIRST}.jsonl")
+
+      error = assert_raises(Agent::Sessions::AmbiguousSession) do
+        Agent::Sessions.find(:codex, FIRST, env: env)
+      end
+      assert_equal [paths.fetch(FIRST), archived].sort, error.candidates.map(&:path).sort
     end
   end
 
@@ -103,7 +139,19 @@ class SessionLookupTest < Minitest::Test
         File.utime(mtime, mtime, path)
         [id, path]
       end
-      yield env, paths
+      yield env, paths, home
     end
+  end
+
+  def record_jsonl_stats
+    original_stat = File.method(:stat)
+    paths = []
+    File.stub(:stat, lambda { |path, *args|
+      paths << path if path.end_with?(".jsonl")
+      original_stat.call(path, *args)
+    }) do
+      yield
+    end
+    paths
   end
 end

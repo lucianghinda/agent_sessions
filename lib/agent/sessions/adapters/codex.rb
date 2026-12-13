@@ -53,6 +53,20 @@ module Agent
               super.chain(enumerate(layer(:archived).files)).lazy
             end
 
+            # Search both Codex stores by the filename-derived ID before creating
+            # sessions, which stats every candidate. Keep glob patterns fixed so
+            # caller input is never interpreted as glob syntax.
+            def sessions_for_id_prefix(prefix)
+              unless primary_layer.enumerable?
+                raise Error, "#{self.class.agent_name} store #{primary_layer.kind} at " \
+                             "#{primary_layer.path} has no known layout to enumerate"
+              end
+
+              paths = (primary_layer.files + layer(:archived).files)
+                      .select { |path| session_id_from(path).start_with?(prefix) }
+              enumerate(paths).to_a
+            end
+
             def session_id_from(path)
               captures = FILENAME.match(File.basename(path))&.captures or return super
 

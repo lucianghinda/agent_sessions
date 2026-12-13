@@ -81,11 +81,19 @@ module Agent
       # path; look those up by id. Raises ArgumentError for a prefix shorter than
       # MIN_PREFIX that is not an exact id.
       #
-      # Stat-only, like sessions, but a full sweep of the agent's store: a
-      # prefix is unique only once every id has been seen.
+      # Stat-only, like sessions. Claude and Codex filter candidate paths by their
+      # filename-derived IDs before statting them; other adapters enumerate all
+      # sessions. Every matching candidate is still needed to establish uniqueness.
       def find(agent, id_or_prefix, env: ENV)
         key = id_or_prefix.to_s
-        matches = matching_sessions(sessions(agent, env: env), key)
+        path_lookup = key.include?("/") || key.start_with?("~")
+        adapter = adapter_for(agent).new(env: env)
+        list = if !path_lookup && adapter.respond_to?(:sessions_for_id_prefix)
+                 adapter.sessions_for_id_prefix(key)
+               else
+                 adapter.sessions
+               end
+        matches = matching_sessions(list, key)
         return matches.first if matches.size <= 1
 
         raise AmbiguousSession.new("#{matches.size} #{agent} sessions match #{key.inspect}: " \

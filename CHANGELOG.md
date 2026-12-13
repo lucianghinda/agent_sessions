@@ -1,3 +1,8 @@
+## Unreleased
+
+- Add `agent-sessions prompts` for extracting Codex and Claude user prompts by session ID or from the exported `CODEX_THREAD_ID` / `CLAUDE_CODE_SESSION_ID` current-session variables. Supports JSON (`text`, `at`, `source`) and Markdown output; current-session lookup never guesses an ID.
+- Add `Session#prompts`, `Session#each_prompt`, `reader.prompts`, and streaming `reader.each_prompt`. Prompt values preserve multiline text and repeated entries and include `text`, `at`, and `source` (`:item_completed` or `:user_message` for Codex, `:transcript` for Claude). Codex reads completed user-message items and legacy `user_message` records without a `response_item` fallback; Claude transcript extraction is best effort. Reader warnings report records that could not be interpreted.
+
 ## 0.5.0 (2026-12-07)
 
 - Show optional Codex session names in `list`, truncated to 30 Unicode grapheme clusters with an ellipsis. The Ruby API's `Session#name` and JSON output retain the full name; unavailable names remain nil/null.

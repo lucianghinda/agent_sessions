@@ -82,6 +82,16 @@ module Agent
               stat.size + sidecar_bytes(path)
             end
 
+            # IDs are transcript basenames. Filter the glob's paths before
+            # build_session stats each file; matching_sessions still applies the
+            # public exact-ID and prefix precedence rules to this candidate set.
+            def sessions_for_id_prefix(prefix)
+              return [] unless primary_layer.enumerable?
+
+              paths = primary_layer.files.select { |path| session_id_from(path).start_with?(prefix) }
+              enumerate(paths).to_a
+            end
+
             private
 
             # Not File.basename: the sidecar sits beside the transcript, so only the

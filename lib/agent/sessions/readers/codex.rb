@@ -123,7 +123,101 @@ module Agent
               found
             end
 
+            # Codex stores the submitted prompt in its UI event stream. The
+            # response_item UserMessage is harness context and is intentionally
+            # not replayed here: it can contain expanded context rather than the
+            # text the user entered.
+            def each_prompt
+              return enum_for(:each_prompt) unless block_given?
+
+              saw_user_record = false
+              found_prompt = false
+              previous_prompt = nil
+              each_record do |record, line_number|
+                saw_user_record ||= user_response_item?(record)
+                next unless record["type"] == "event_msg"
+
+                payload = record["payload"]
+                next unless payload.is_a?(Hash)
+
+                text, source = prompt_event(payload, line_number)
+                next unless source
+
+                saw_user_record = true
+                next unless text
+
+                prompt = Prompt.new(text: text, at: time_from(record["timestamp"]), source: source)
+                if duplicate_prompt_event?(previous_prompt, prompt, line_number)
+                  previous_prompt = nil
+                  next
+                end
+
+                yield prompt
+                previous_prompt = [prompt, line_number]
+                found_prompt = true
+              end
+
+              warn_about("Codex user records were found but no usable prompt event was available") if saw_user_record && !found_prompt
+            end
+
             private
+
+            def user_response_item?(record)
+              payload = record["payload"]
+              record["type"] == "response_item" && payload.is_a?(Hash) &&
+                payload["type"] == "message" && payload["role"] == "user"
+            end
+
+            def prompt_event(payload, line_number)
+              case payload["type"]
+              when "user_message"
+                text = payload["message"]
+                unless text.is_a?(String)
+                  warn_about("line #{line_number}: malformed Codex user prompt; message is not text")
+                  return [nil, :user_message]
+                end
+                unless text.valid_encoding?
+                  warn_about("line #{line_number}: malformed Codex user prompt; message has invalid encoding")
+                  return [nil, :user_message]
+                end
+
+                [text.empty? ? nil : text, :user_message]
+              when "item_completed"
+                item = payload["item"]
+                return unless item.is_a?(Hash) && item["type"] == "UserMessage"
+
+                [prompt_item_text(item["content"], line_number), :item_completed]
+              end
+            end
+
+            def prompt_item_text(content, line_number)
+              return unless content.is_a?(Array)
+
+              text = content.filter_map do |part|
+                next unless part.is_a?(Hash) && part["type"] == "text"
+
+                value = part["text"]
+                if value.is_a?(String) && value.valid_encoding?
+                  value
+                else
+                  warn_about("line #{line_number}: malformed Codex user prompt; text part is not valid text")
+                  nil
+                end
+              end.join
+              text unless text.empty?
+            end
+
+            # A matching timestamp and text in adjacent prompt events from the
+            # two wire formats is the only evidence used to collapse a resumed
+            # session's duplicate representation. Same-format repeats remain.
+            def duplicate_prompt_event?(previous, current, line_number)
+              return false unless previous
+
+              previous_prompt, previous_line = previous
+              previous_line == line_number - 1 && previous_prompt.at && current.at &&
+                previous_prompt.source != current.source && previous_prompt.at == current.at &&
+                previous_prompt.text == current.text
+            end
 
             # Empty outside a message pass, so a stray write goes nowhere.
             def tool_errors = @tool_errors || {}

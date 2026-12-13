@@ -50,6 +50,17 @@ codex  12345678-1234-1234-1234-123456789abc  2026-09-10 12:00  4.0 KB  Fix parse
 
 Names currently come from Codex's `session_index.jsonl`; other agents and unindexed sessions have no name. `list --json` includes the full `name` or `null`. Display truncation respects Unicode grapheme boundaries, though wide characters can occupy more than one terminal column.
 
+Extract user prompts from Codex or Claude sessions:
+
+```sh
+agent-sessions prompts codex 12345678-1234-1234-1234-123456789abc
+agent-sessions prompts claude aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --markdown
+agent-sessions prompts --current
+agent-sessions prompts --current --json
+```
+
+`--current` uses `CODEX_THREAD_ID` for Codex or `CLAUDE_CODE_SESSION_ID` for Claude, and works only when that variable is exported. The command never guesses a current session. Plain output prints prompt text; `--markdown` emits Markdown, while `--json` emits an array of objects with `text`, `at`, and `source` fields.
+
 ## Supported agents
 
 Use the bare name in CLI arguments and the symbol in Ruby calls:
@@ -127,6 +138,20 @@ reader.usage                                  # session token totals, or nil if 
 reader.usage&.input                           # disjoint buckets: input, output, cache_read,
                                               #   cache_creation, reasoning, cost
 ```
+
+Codex and Claude also expose recorded user prompts. `Session#prompts` and `session.each_prompt` open a reader for that session; `reader.each_prompt` streams prompt values, and `reader.prompts` collects them into an array:
+
+```ruby
+session = Agent::Sessions.find(:codex, ENV.fetch("CODEX_THREAD_ID"))
+session.each_prompt { |prompt| puts "#{prompt.at}: #{prompt.text}" }
+reader = Agent::Sessions.read(session)
+reader.each_prompt { |prompt| puts "#{prompt.source}: #{prompt.text}" }
+reader.warnings
+```
+
+Each prompt has `text`, `at`, and `source` (`:item_completed` or `:user_message` for Codex; `:transcript` for Claude). Codex reads completed user-message items and legacy `user_message` events; it does not fall back to `response_item` records. Claude extracts user prompts from transcript records on a best-effort basis. Multiline text and repeated prompts are preserved. Check `reader.warnings` for prompt records that could not be interpreted; extraction reflects what the session store records and may not include prompts absent from the transcript.
+
+Run the synthetic prompt benchmark with `ruby script/benchmark_prompts.rb`. It compares exact lookup across 100, 1,000, and 10,000 session files, then plain and JSON CLI output for 2,000 and 20,000 1 KiB prompts per agent. It writes only under a temporary directory; timings are local measurements, not release thresholds.
 
 `Usage` is normalized across agents: `input` never includes cached tokens (Codex counts them inclusively; the reader subtracts), and a `nil` dimension means the format does not record it — never zero. `cost` is only ever what the agent itself reported; this gem ships no pricing table.
 

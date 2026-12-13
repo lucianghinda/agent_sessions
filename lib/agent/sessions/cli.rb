@@ -25,6 +25,7 @@ module Agent
           when "du" then du
           when "doctor" then doctor
           when "audit" then audit
+          when "prompts" then prompts
           when "version", "--version", "-v" then version
           when nil, "help", "--help", "-h" then help(@stdout, 0)
           else
@@ -178,6 +179,82 @@ module Agent
           0
         end
 
+        def prompts
+          options = { format: :plain, current: false }
+          parser = OptionParser.new do |opts|
+            opts.banner = "Usage: agent-sessions prompts AGENT ID [--json|--markdown] | prompts --current [--json|--markdown]"
+            opts.on("--json", "Output prompt objects as JSON") { select_prompt_format(options, :json) }
+            opts.on("--markdown", "Output numbered Markdown headings") { select_prompt_format(options, :markdown) }
+            opts.on("--current", "Use the current session id from the agent environment") { options[:current] = true }
+          end
+          parser.permute!(@argv)
+
+          agent, id = prompt_target(options[:current])
+          session = begin
+            Agent::Sessions.find(agent, id, env: @env)
+          rescue ArgumentError => e
+            raise Error, e.message
+          end
+          if options[:current] && session && session.id.to_s != id
+            session = nil
+          end
+          raise Error, "no #{agent} session with #{options[:current] ? 'exact ' : ''}id #{id.inspect}" unless session
+
+          reader = Agent::Sessions.read(session)
+          case options[:format]
+          when :json
+            stream_prompt_json(reader.each_prompt)
+          when :markdown
+            reader.each_prompt.with_index do |prompt, index|
+              @stdout.puts "## #{index + 1}"
+              @stdout.puts
+              @stdout.puts prompt.text
+              @stdout.puts
+            end
+          else
+            reader.each_prompt { |prompt| @stdout.puts prompt.text }
+          end
+          reader.warnings.each { |warning| @stderr.puts warning }
+          reader.warnings.empty? ? 0 : 1
+        end
+
+        def stream_prompt_json(prompts)
+          @stdout.write("[")
+          first = true
+          prompts.each do |prompt|
+            @stdout.write(",\n") unless first
+            @stdout.write(JSON.generate(jsonable(prompt.to_h)))
+            first = false
+          end
+          @stdout.write("]\n")
+        end
+
+        def select_prompt_format(options, format)
+          raise Error, "choose only one of --json and --markdown" unless options[:format] == :plain
+
+          options[:format] = format
+        end
+
+        def prompt_target(current_option)
+          if current_option
+            raise Error, "prompts --current cannot be combined with AGENT or ID" unless @argv.empty?
+
+            current = %w[CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID].filter_map do |name|
+              value = @env[name]
+              [name, value] if value && !value.empty?
+            end
+            raise Error, "no current session id in CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID" if current.empty?
+            raise Error, "ambiguous current session: both CODEX_THREAD_ID and CLAUDE_CODE_SESSION_ID are set" if current.size > 1
+
+            name, id = current.first
+            [name == "CODEX_THREAD_ID" ? :codex : :claude, id]
+          elsif @argv.length == 2 && %w[codex claude].include?(@argv[0])
+            [@argv[0].to_sym, @argv[1]]
+          else
+            raise Error, "prompts requires AGENT ID or --current"
+          end
+        end
+
         def version
           @stdout.puts Agent::Sessions::VERSION
           0
@@ -193,6 +270,7 @@ module Agent
               du               session disk usage (--by agent|project)
               doctor [AGENT]   verify on-disk layout against the adapter's claims
               audit            bytes per store and sync/backup exposure
+              prompts          print prompts from a session id or --current session
               version          print version
 
             Options:

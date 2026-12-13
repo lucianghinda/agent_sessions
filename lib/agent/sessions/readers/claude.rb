@@ -109,7 +109,72 @@ module Agent
               total
             end
 
+            # User turns are the only transcript records that represent a prompt
+            # written in this session. Claude also stores user-shaped records for
+            # tool results and injected context; neither is an authored prompt.
+            # Preserve text verbatim (including multiline and repeated turns) and
+            # stream directly from the public record iterator without resolving any
+            # tool-result spill files.
+            def each_prompt
+              return enum_for(:each_prompt) unless block_given?
+
+              each_record do |record, line_number|
+                next unless record["type"] == "user"
+                next if record["isMeta"] || record["isSidechain"] ||
+                        record["isCompactSummary"] || record["isVisibleInTranscriptOnly"]
+
+                message = record["message"]
+                next unless message.is_a?(Hash)
+
+                text = prompt_text(message["content"])
+                next unless text
+                unless text.valid_encoding?
+                  warn_about("line #{line_number} contains invalid UTF-8 prompt text; skipped")
+                  next
+                end
+                next if text.strip.empty?
+                next if generated_prompt_text?(text)
+
+                text = command_prompt_text(text)
+
+                yield Prompt.new(text: text, at: time_from(record["timestamp"]), source: :transcript)
+              end
+            end
+
             private
+
+            def prompt_text(content)
+              return content if content.is_a?(String)
+              return unless content.is_a?(Array)
+
+              content.filter_map do |item|
+                item["text"] if item.is_a?(Hash) && item["type"] == "text" && item["text"].is_a?(String)
+              end.join
+            end
+
+            def generated_prompt_text?(text)
+              text.match?(%r{\A[ \t\r\n]*<local-command-(?:stdout|stderr|caveat)>}) ||
+                text.match?(/\A\[Request interrupted by user[^\]]*\]\z/)
+            end
+
+            # Claude stores slash commands as markup in some transcript versions.
+            # Recover the command that was entered while leaving ordinary text
+            # untouched when the tags are absent or malformed.
+            def command_prompt_text(text)
+              markup = text.match(%r{
+                \A \s*
+                (?: <command-message> .*? </command-message> \s* )?
+                <command-name> (.*?) </command-name>
+                (?: \s* <command-message> .*? </command-message> )?
+                (?: \s* <command-args> (.*?) </command-args> )?
+                \s* \z
+              }mx)
+              name, arguments = markup&.captures
+              return text unless name && name.match?(%r{\A/[\w-]+(?::[\w-]+)*\z})
+
+              arguments = arguments.to_s.strip
+              arguments.empty? ? name : "#{name} #{arguments}"
+            end
 
             attr_reader :resolve_spills
 

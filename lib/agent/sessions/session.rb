@@ -41,6 +41,12 @@ module Agent
           # Collision-free across a mixed-agent collection, where bare ids may repeat.
           def uid = "#{agent}:#{id}"
 
+          # Prompts are exposed independently of messages so readers can preserve
+          # exact user input without changing the conversation message model.
+          def prompts = Agent::Sessions.read(self).prompts
+
+          def each_prompt(&block) = Agent::Sessions.read(self).each_prompt(&block)
+
           # A resolver that raises is deliberately not memoized: a failed read is not an
           # answer, so the next call retries rather than freezing the failure in place.
           #

@@ -67,6 +67,15 @@ module Agent
             # `each_message` is what a 2.6 GB file requires.
             def messages = each_message.to_a
 
+            # Streams exact user prompt events where the source format exposes
+            # them. Subclasses opt in; silently returning an empty list would
+            # conflate unsupported formats with sessions that contain no prompts.
+            def each_prompt
+              raise Error, "prompt extraction is not supported for #{session.agent} sessions"
+            end
+
+            def prompts = each_prompt.to_a
+
             # Streams, exactly as each_message does. A group is a RUN of
             # neighbouring records sharing one round-trip id, not every record
             # sharing that id wherever it sits in the file — collecting scattered

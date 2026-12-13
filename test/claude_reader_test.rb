@@ -19,6 +19,125 @@ class ClaudeReaderTest < Minitest::Test
     end
   end
 
+  def test_each_prompt_yields_only_user_authored_text
+    records = [user_turn("first line"),
+               assistant_turn("generated answer"),
+               user_turn("second"),
+               user_parts([{ type: "text", text: "mixed prompt" },
+                           { type: "tool_result", tool_use_id: "t2", content: "tool output" }]),
+               user_parts([{ type: "tool_result", tool_use_id: "t1", content: "tool output" }]),
+               user_turn("injected context").merge(isMeta: true),
+               { type: "summary", summary: "generated summary", timestamp: STAMP }]
+
+    with_session(records) do |reader|
+      prompts = reader.each_prompt.to_a
+      assert_equal ["first line", "second", "mixed prompt"], prompts.map(&:text)
+      assert_equal Array.new(3, Time.iso8601(STAMP)), prompts.map(&:at)
+      assert_equal Array.new(3, :transcript), prompts.map(&:source)
+    end
+  end
+
+  def test_each_prompt_keeps_multiline_and_repeated_prompts_as_distinct_turns
+    with_session([user_turn("line one\nline two"), user_turn("again"), user_turn("again")]) do |reader|
+      assert_equal ["line one\nline two", "again", "again"], reader.each_prompt.map(&:text).to_a
+    end
+  end
+
+  def test_each_prompt_treats_slash_commands_as_user_prompts
+    command = user_turn("/review please")
+    with_session([command]) { |reader| assert_equal ["/review please"], reader.each_prompt.map(&:text).to_a }
+  end
+
+  def test_each_prompt_skips_generated_context_flags_and_command_output_markers
+    generated = [
+      user_turn("summary").merge(isCompactSummary: true),
+      user_turn("transcript only").merge(isVisibleInTranscriptOnly: true),
+      user_turn("<local-command-stdout>result</local-command-stdout>"),
+      user_turn("<local-command-stderr>error</local-command-stderr>"),
+      user_turn("<local-command-caveat>not model input</local-command-caveat>"),
+      user_turn("[Request interrupted by user for tool use]")
+    ]
+    with_session(generated + [user_turn("ordinary text mentioning output")]) do |reader|
+      assert_equal ["ordinary text mentioning output"], reader.each_prompt.map(&:text).to_a
+    end
+  end
+
+  def test_each_prompt_recovers_slash_command_markup
+    command = user_turn("<command-name>/review</command-name><command-args>check the diff</command-args>")
+    with_session([command]) do |reader|
+      assert_equal ["/review check the diff"], reader.each_prompt.map(&:text).to_a
+    end
+  end
+
+  def test_each_prompt_recovers_multiline_command_markup_with_message_metadata
+    command = user_turn("\n<command-message>review this diff</command-message>\n" \
+                       "<command-name>/review</command-name>\n<command-args>check the changes\n" \
+                       "and report concerns</command-args>\n")
+    with_session([command]) do |reader|
+      assert_equal ["/review check the changes\nand report concerns"], reader.each_prompt.map(&:text).to_a
+    end
+  end
+
+  def test_each_prompt_preserves_unrecognized_trailing_command_markup
+    command = user_turn("<command-name>/review</command-name><command-args>check it</command-args> extra")
+    with_session([command]) do |reader|
+      assert_equal ["<command-name>/review</command-name><command-args>check it</command-args> extra"],
+                   reader.each_prompt.map(&:text).to_a
+    end
+  end
+
+  def test_each_prompt_only_interprets_command_markup_at_the_start
+    command = user_turn("  <command-name>/plugin:review</command-name><command-args>check it</command-args>")
+    question = user_turn("What does <command-name>/review</command-name> mean?")
+    output_question = user_turn("What does <local-command-stdout> mean?")
+
+    with_session([command, question, output_question]) do |reader|
+      assert_equal ["/plugin:review check it", "What does <command-name>/review</command-name> mean?",
+                    "What does <local-command-stdout> mean?"], reader.each_prompt.map(&:text).to_a
+    end
+  end
+
+  def test_each_prompt_skips_invalid_utf8_record_with_line_warning_and_continues
+    with_home do |home, env|
+      invalid = "{\"type\":\"user\",\"timestamp\":\"#{STAMP}\",\"message\":{\"content\":\"\xFF\"}}\n"
+      valid = "#{JSON.generate(user_turn("still readable"))}\n"
+      write(invalid + valid, home, ".claude", "projects", PROJECT, "#{SESSION}.jsonl")
+
+      reader = read_session(env)
+      assert_equal ["still readable"], reader.each_prompt.map(&:text).to_a
+      assert(reader.warnings.any? { |warning| warning.include?("line 1") })
+    end
+  end
+
+  def test_each_prompt_first_does_not_read_a_malformed_trailing_record
+    with_home do |home, env|
+      content = "#{JSON.generate(user_turn("first"))}\nnot valid JSON\n"
+      write(content, home, ".claude", "projects", PROJECT, "#{SESSION}.jsonl")
+      reader = read_session(env)
+
+      assert_equal "first", reader.each_prompt.first.text
+      assert_empty reader.warnings
+      reader.each_prompt.to_a
+      assert(reader.warnings.any? { |warning| warning.include?("line 2") })
+    end
+  end
+
+  def test_each_prompt_ignores_malformed_message_payload_without_raising
+    with_session([{ type: "user", message: "not an object", timestamp: STAMP },
+                  user_turn("still readable")]) do |reader|
+      assert_equal ["still readable"], reader.each_prompt.map(&:text).to_a
+    end
+  end
+
+  def test_each_prompt_is_streaming
+    records = [user_turn("first"), assistant_turn("generated"), user_turn("second")]
+    with_session(records) do |reader|
+      prompts = reader.each_prompt
+      assert_kind_of Enumerator, prompts
+      assert_equal "first", prompts.first.text
+    end
+  end
+
   # 636 of 18,044 real messages carry content as a bare String rather than an
   # array of parts. Both spellings are the same thing and must read alike.
   def test_string_content_reads_the_same_as_a_single_text_part

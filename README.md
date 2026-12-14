@@ -211,10 +211,17 @@ Every domain-specific error the gem raises descends from `Agent::Sessions::Error
 
 ## Roadmap
 
+Released:
+
 - 0.2: enumerate sessions, map them to projects (`list`, `du`)
-- **0.3 (this release):** read and normalize messages; Ruby API renamed to `Agent::Sessions` while `require "agent_sessions"` stays as the compatibility shim, and base-dir resolution delegates to `agent_homedir`
-- 0.4: a reader for Cursor IDE, which is metadata-only today
-- 0.5: `export` with secret redaction
+- 0.3: read and normalize messages; Ruby API renamed to `Agent::Sessions` while `require "agent_sessions"` stays as the compatibility shim, and base-dir resolution delegates to `agent_homedir`
+- 0.4: group messages into round trips (`RoundTrip`); 0.4.1 reads Codex usage from its newer record types
+- **0.5 (latest):** find sessions (`find`, `until:`), `Part#error?` on tool results, Codex interruptions, Codex tool output as plain text, the same read options for every agent, and Codex session names in `list`
+
+Next, no version promised:
+
+- a reader for Cursor IDE, which is metadata-only today
+- `export` with secret redaction
 
 ## Contributing
 

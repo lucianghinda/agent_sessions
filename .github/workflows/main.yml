@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     name: Ruby ${{ matrix.ruby }}
     strategy:
+      # Report every Ruby's result; a broken setup on one must not cancel the other.
+      fail-fast: false
       matrix:
         # The floor the gemspec promises and the current release. Testing only
         # the latest let a Ruby 3.4-only syntax into the suite while
@@ -22,7 +24,9 @@ jobs:
         # and unverifiable, which is the same failure this gem exists to catch.
         ruby:
           - '3.2'
-          - '4.0.1'
+          # Series, not patch: newer runner images build only the latest patch,
+          # so a pinned patch disappears (4.0.1 did on ubuntu-26.04).
+          - '4.0'
 
     steps:
       - uses: actions/checkout@v6
